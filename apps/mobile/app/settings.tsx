@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import type { Persona, Scope } from '@voicemate/shared';
+import type { Scope } from '@voicemate/shared';
 import { api, validateOrigin } from '../src/connection';
 import { useVoice } from '../src/state';
-import { Page, Title, Txt, Act, Field, s } from '../src/ui';
+import { Page, Title, Txt, Act, Back, Field, s } from '../src/ui';
 const services: Record<Scope, string> = {
   native: '实时语音',
   asr: '语音识别',
@@ -70,57 +70,6 @@ function ServiceEditor({
     </View>
   );
 }
-function PersonaEditor({ persona }: { persona: Persona }) {
-  const a = useVoice(),
-    [p, set] = useState(persona),
-    [msg, setMsg] = useState(''),
-    [busy, setBusy] = useState(false);
-  const field = (k: 'name' | 'relationship' | 'instructions' | 'voice' | 'edgeVoice', label: string) => (
-    <Field
-      label={label}
-      value={p[k]}
-      multi={k === 'instructions'}
-      onChange={(v) => set({ ...p, [k]: v })}
-    />
-  );
-  async function save() {
-    setBusy(true);
-    setMsg('');
-    try {
-      const { id, name, relationship, instructions, mode, tts, voice, edgeVoice } = p;
-      const body = { name, relationship, instructions, mode, tts, voice, edgeVoice };
-      await api(a.connection, '/personas/' + encodeURIComponent(id), {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      });
-      await a.refresh();
-      setMsg('伙伴已保存，下次拨号时生效。');
-    } catch (e) {
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <View style={{ gap: 9 }}>
-      {field('name', '伙伴名称')}
-      {field('relationship', '关系')}
-      {field('instructions', '伙伴提示词')}
-      <Act
-        label={p.mode === 'native' ? '默认通话 · OpenAI Realtime' : '默认通话 · 级联语音'}
-        onPress={() => set({ ...p, mode: p.mode === 'native' ? 'cascade' : 'native' })}
-      />
-      {field('voice', 'OpenAI 音色')}
-      <Act
-        label={'级联朗读 · ' + (p.tts === 'edge' ? 'Edge' : 'OpenAI 兼容')}
-        onPress={() => set({ ...p, tts: p.tts === 'edge' ? 'openai' : 'edge' })}
-      />
-      {p.tts === 'edge' && field('edgeVoice', 'Edge 音色')}
-      <Act label="保存伙伴" onPress={() => void save()} disabled={busy} />
-      {!!msg && <Txt small>{msg}</Txt>}
-    </View>
-  );
-}
 export default function Settings() {
   const a = useVoice(),
     [origin, setOrigin] = useState(a.connection.origin),
@@ -129,7 +78,6 @@ export default function Settings() {
     [busy, setBusy] = useState(false),
     [profiles, setProfiles] = useState<Profiles>(),
     [scope, setScope] = useState<Scope>('native'),
-    [persona, setPersona] = useState('milo'),
     [epoch, setEpoch] = useState(0);
   useEffect(() => {
     setOrigin(a.connection.origin);
@@ -154,7 +102,7 @@ export default function Settings() {
     setBusy(true);
     try {
       await a.connect({ origin: validateOrigin(origin), token: token.trim() });
-      setMsg('已连接，可以返回伙伴列表。');
+      setMsg('已连接，可以返回通讯录。');
       setEpoch((x) => x + 1);
     } catch (e) {
       setMsg((e as Error).message);
@@ -162,10 +110,9 @@ export default function Settings() {
       setBusy(false);
     }
   }
-  const p = a.personas.find((p) => p.id === persona) ?? a.personas[0];
   return (
     <Page>
-      <Act label="返回伙伴" onPress={() => router.replace('/')} />
+      <Back onPress={() => router.replace('/')} />
       <Title>设置</Title>
       {!!a.error && <Text style={s.notice}>{a.error}</Text>}
       <View style={s.card}>
@@ -207,22 +154,6 @@ export default function Settings() {
             ))}
           </View>
           <ServiceEditor key={scope} profiles={profiles} scope={scope} onSaved={setProfiles} />
-        </View>
-      )}
-      {p && (
-        <View style={s.card}>
-          <Text style={s.headline}>编辑伙伴</Text>
-          <View style={s.row}>
-            {a.personas.map((v) => (
-              <Act
-                key={v.id}
-                label={v.name}
-                kind={v.id === p.id ? 'primary' : 'soft'}
-                onPress={() => setPersona(v.id)}
-              />
-            ))}
-          </View>
-          <PersonaEditor key={p.id} persona={p} />
         </View>
       )}
       <Txt small>

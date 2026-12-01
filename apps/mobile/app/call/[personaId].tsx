@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text, View, Pressable, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useVoice } from '../../src/state';
-import { Page, Txt, Act, Avatar, Title, color, s } from '../../src/ui';
+import { Page, Txt, Act, Avatar, Title, Icon, color, s, type IconName } from '../../src/ui';
 const stateNames = {
   idle: '可以拨号',
   ended: '已挂断',
@@ -11,6 +11,39 @@ const stateNames = {
   thinking: '正在想',
   listening: '正在听你说',
 };
+function Control({
+  icon,
+  label,
+  onPress,
+  end = false,
+  selected = false,
+  disabled = false,
+}: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  end?: boolean;
+  selected?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [call.control, { opacity: disabled ? 0.5 : pressed ? 0.7 : 1 }]}
+    >
+      <View
+        style={[call.circle, { backgroundColor: end ? '#ac5148' : selected ? color.green : color.card }]}
+      >
+        <Icon name={icon} tint={end || selected ? 'white' : color.ink} size={22} />
+      </View>
+      <Txt small>{label}</Txt>
+    </Pressable>
+  );
+}
 export default function CallPage() {
   const a = useVoice(),
     { personaId } = useLocalSearchParams<{ personaId: string }>(),
@@ -28,7 +61,7 @@ export default function CallPage() {
       <Page>
         <Title>通话</Title>
         <Txt>{a.loaded ? '伙伴暂不可用。' : '正在读取伙伴…'}</Txt>
-        <Act label="返回伙伴" onPress={() => router.replace('/')} />
+        <Act label="返回通讯录" onPress={() => router.replace('/')} />
       </Page>
     );
   const sec = a.started ? Math.max(0, Math.floor((now - a.started) / 1000)) : 0;
@@ -38,20 +71,18 @@ export default function CallPage() {
   return (
     <Page>
       <View style={s.between}>
-        <Txt small>{(active ? a.mode : p.mode) === 'native' ? 'OpenAI Realtime' : '级联语音'}</Txt>
+        <Text style={s.headline}>语音通话</Text>
         <Txt small>
           {String(Math.floor(sec / 60)).padStart(2, '0')}:{String(sec % 60).padStart(2, '0')}
         </Txt>
       </View>
-      <View
-        style={[s.card, { alignItems: 'center', backgroundColor: '#e4ecdb', paddingVertical: 30, gap: 12 }]}
-      >
+      <View style={call.stage}>
         <View
           style={{
             padding: 12,
-            borderWidth: 2,
+            borderWidth: 1,
             borderRadius: 100,
-            borderColor: '#abc3a0',
+            borderColor: '#b5c7b6',
             transform: [{ scale: 1 + Math.min(a.level, 0.12) }],
           }}
         >
@@ -63,10 +94,16 @@ export default function CallPage() {
           {a.phase === 'speaking' ? p.name + ' 正在说' : stateNames[a.phase]}
         </Text>
         {active ? (
-          <View style={s.row}>
-            <Act label={a.muted ? '取消静音' : '静音'} onPress={a.toggleMute} />
-            <Act label="挂断" kind="end" onPress={a.hangup} />
-            <Act
+          <View style={call.controls}>
+            <Control
+              icon={a.muted ? 'mic-off' : 'mic'}
+              selected={a.muted}
+              label={a.muted ? '取消静音' : '静音'}
+              onPress={a.toggleMute}
+            />
+            <Control label="挂断" icon="phone-off" end onPress={a.hangup} />
+            <Control
+              icon="life-buoy"
               label={a.helpBusy ? '准备中…' : '救生圈'}
               disabled={!a.started || a.helpBusy}
               onPress={a.help}
@@ -75,7 +112,7 @@ export default function CallPage() {
         ) : (
           <View style={s.row}>
             <Act label="重新拨号" kind="primary" onPress={() => a.dial(p)} />
-            <Act label="返回伙伴" onPress={() => router.replace('/')} />
+            <Act label="返回通讯录" onPress={() => router.replace('/')} />
           </View>
         )}
         {!!a.callError && <Text style={s.notice}>{a.callError}</Text>}
@@ -110,3 +147,17 @@ export default function CallPage() {
     </Page>
   );
 }
+
+const call = StyleSheet.create({
+  stage: {
+    backgroundColor: '#eaf0e7',
+    borderRadius: 22,
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 36,
+    gap: 10,
+  },
+  controls: { flexDirection: 'row', justifyContent: 'center', gap: 22, marginTop: 16 },
+  control: { alignItems: 'center', gap: 6, minWidth: 55 },
+  circle: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
+});

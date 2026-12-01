@@ -9,13 +9,13 @@ import { audioConfig, type ReviewData } from '../packages/shared/src/index.ts';
 import { fixture, Inbox } from './fixture.ts';
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-async function connect(f: Fixture, mode: 'native' | 'cascade' = 'native', personaId = 'milo') {
+async function connect(f: Fixture, mode: 'native' | 'cascade' = 'native', personaId = 'milo', token = '') {
   const ws = new WebSocket(f.ws),
     events = new Inbox();
   ws.on('message', (r) => events.events.push(JSON.parse(r.toString())));
   await once(ws, 'open');
   const send = (e: object) => ws.send(JSON.stringify(e));
-  send({ type: 'session.start', personaId, mode, audioConfig });
+  send({ type: 'session.start', personaId, mode, token, audioConfig });
   const ready = await events.take('session.ready');
   assert.equal(ready.providerMode, mode);
   return { ws, events, send, id: String(ready.sessionId) };
@@ -97,7 +97,8 @@ for (const mode of ['native', 'cascade'] as const)
         { translation: '我明天有一场面试。' },
       ]);
       assert.equal(
-        f.models.requests.filter((r) => r.body.messages?.[0].content.includes('Translate the entire')).length,
+        f.models.requests.filter((r) => r.body.messages?.[0].content.includes('Translate the entire'))
+          .length,
         1,
       );
       await fetch(f.url + '/api/personas/milo', {
@@ -166,7 +167,8 @@ test('interrupted summary is reclaimed after reopening SQLite without duplicatin
       assert.equal(result.cards.length, 1);
       assert.deepEqual(result.points, ['Interview tomorrow']);
       assert.equal(
-        next.models.requests.filter((r) => r.body.messages?.[0].content.includes('nativeExpression')).length,
+        next.models.requests.filter((r) => r.body.messages?.[0].content.includes('nativeExpression'))
+          .length,
         0,
       );
     } finally {
@@ -262,4 +264,49 @@ test('cascade preserves sentence order and cannot replay cancelled in-flight TTS
   );
   b.send({ type: 'session.end' });
   await b.events.take('session.ended');
+});
+
+test('contact memory edits replace earlier notes, preserve later calls and reject stale saves atomically', async (t) => {
+  const f = await fixture('contact-token');
+  t.after(() => f.close());
+  const db = f.handle.db,
+    endpoint = f.url + '/api/personas/milo/profile';
+  const headers = { Authorization: 'Bearer contact-token', 'Content-Type': 'application/json' };
+  assert.equal((await fetch(endpoint)).status, 401);
+  async function conversation(id: string, text: string) {
+    await db.start(id, 'milo', 'test', 'marin');
+    await db.save({ session: id, id: 'line', ordinal: 0, role: 'user', content: text, status: 'final' });
+    await db.end(id, 'hangup');
+  }
+  async function update(memory: { through: number; revision: number }, notes: string, name: string) {
+    return fetch(endpoint, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        persona: { name },
+        memory: { through: memory.through, revision: memory.revision, notes },
+      }),
+    });
+  }
+  await conversation('first-contact', 'obsolete memory');
+  const first = await (await fetch(endpoint, { headers })).json();
+  assert.deepEqual(first.memory.notes, ['obsolete memory']);
+  await conversation('second-contact', 'new conversation');
+  assert.equal((await update(first.memory, 'loves jazz', 'Milo Lee')).status, 200);
+  const edited = await (await fetch(endpoint, { headers })).json();
+  assert.deepEqual(edited.memory.notes, ['loves jazz', 'new conversation']);
+  assert.equal((await update(first.memory, 'stale notes', 'Wrong name')).status, 409);
+  assert.equal((await db.persona('milo'))?.name, 'Milo Lee');
+  assert.deepEqual(await db.memory('iris'), []);
+  const call = await connect(f, 'native', 'milo', 'contact-token');
+  const session = await f.inbox.take('session.update');
+  assert.match(session.session.instructions, /loves jazz/);
+  assert.doesNotMatch(session.session.instructions, /obsolete memory/);
+  call.send({ type: 'session.end' });
+  await call.events.take('session.ended');
+  assert.equal((await update(edited.memory, '', 'Milo Lee')).status, 200);
+  assert.deepEqual(await db.memory('milo'), []);
+  assert.equal((await db.read('first-contact'))?.messages[0].content, 'obsolete memory');
+  await conversation('third-contact', 'new memory after clearing');
+  assert.deepEqual(await db.memory('milo'), ['new memory after clearing']);
 });

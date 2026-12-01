@@ -77,6 +77,7 @@ export async function startGateway(options: Options) {
   app.use('*', serveStatic({ root: options.webRoot }));
   const shell = serveStatic({ root: options.webRoot, rewriteRequestPath: () => '/index.html' });
   app.get('/settings', shell);
+  app.get('/contacts/:persona', shell);
   app.get('/call/:persona', shell);
   app.get('/review/:session', shell);
   app.get('/', (c) => c.text('请先运行 pnpm build 构建 VoiceMate 客户端。', 503));
@@ -254,16 +255,13 @@ export async function startGateway(options: Options) {
           }
           active = ws;
           starting = (async () => {
-            const [p, services, memory] = await Promise.all([
-              db.persona(e.personaId),
-              settings.get(),
-              db.memory(e.personaId),
-            ]);
+            const [profile, services] = await Promise.all([db.profile(e.personaId), settings.get()]);
             if (ending) return;
-            if (!p) {
+            if (!profile) {
               fail('找不到这个伙伴。');
               return;
             }
+            const p = profile.persona;
             persona = p;
             const mode = e.mode ?? p.mode;
             const config = options.config();
@@ -289,7 +287,7 @@ export async function startGateway(options: Options) {
             };
             const snapshot: CallSnapshot = { persona: p, mode, speech };
             const model = services[mode === 'native' ? 'native' : 'chat'].model;
-            const instructions = callInstructions(p, memory);
+            const instructions = callInstructions(p, profile.memory.notes);
             await db.start(id, p.id, model, speech.voice, snapshot);
             started = true;
             if (ending) return;

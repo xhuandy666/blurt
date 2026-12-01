@@ -117,7 +117,7 @@ function Review({ id }: { id: string }) {
   return (
     <Page>
       <View style={s.between}>
-        <Act label="返回伙伴" onPress={() => router.replace('/')} />
+        <Act label="返回通讯录" onPress={() => router.replace('/')} />
         {p && <Act label="再拨一次" onPress={() => a.dial(p, data?.snapshot?.mode)} />}
       </View>
       <Title>通话复盘</Title>

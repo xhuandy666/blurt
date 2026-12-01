@@ -1,4 +1,5 @@
 import React from 'react';
+import Feather from '@expo/vector-icons/Feather';
 import {
   View,
   Text,
@@ -12,17 +13,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 export const color = {
-  paper: '#f7f6ef',
-  card: '#fffef8',
-  ink: '#203e34',
-  muted: '#52675b',
-  line: '#cdd6c9',
-  green: '#24533e',
-  soft: '#e5eddf',
+  paper: '#f8f9f5',
+  card: '#ffffff',
+  ink: '#19382f',
+  muted: '#5e7067',
+  line: '#dbe2d9',
+  green: '#204d3d',
+  soft: '#e9efe7',
   red: '#994b3d',
 };
 export const serif = Platform.select({ ios: 'Georgia', android: 'serif', web: 'Georgia, serif' });
-const pictures: Record<string, ImageSourcePropType> = {
+export const pictures: Record<string, ImageSourcePropType> = {
   milo: require('../assets/milo.jpg'),
   iris: require('../assets/iris.jpg'),
   leo: require('../assets/leo.jpg'),
@@ -42,13 +43,71 @@ export function Avatar({ id, name, size = 70 }: { id: string; name: string; size
     </View>
   );
 }
-export function Page({ children }: React.PropsWithChildren) {
+export function Page({ children, wide = false }: React.PropsWithChildren<{ wide?: boolean }>) {
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.scroll}>
-        <View style={s.page}>{children}</View>
+        <View style={[s.page, wide && { maxWidth: 1080 }]}>{children}</View>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+export type IconName = React.ComponentProps<typeof Feather>['name'];
+export function Icon({
+  name,
+  size = 20,
+  tint = color.ink,
+}: {
+  name: IconName;
+  size?: number;
+  tint?: string;
+}) {
+  return <Feather name={name} size={size} color={tint} accessible={false} />;
+}
+export function IconAction({
+  label,
+  icon,
+  onPress,
+  primary = false,
+}: {
+  label: string;
+  icon: IconName;
+  onPress: () => void;
+  primary?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 22,
+        backgroundColor: primary ? color.green : pressed ? color.line : color.soft,
+        opacity: pressed ? 0.75 : 1,
+      })}
+    >
+      <Icon name={icon} size={18} tint={primary ? 'white' : color.green} />
+    </Pressable>
+  );
+}
+export function Back({ onPress, label = '通讯录' }: { onPress: () => void; label?: string }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={'返回' + label}
+      onPress={onPress}
+      style={({ pressed }) => [
+        s.row,
+        { alignSelf: 'flex-start', minHeight: 44, gap: 5, opacity: pressed ? 0.65 : 1 },
+      ]}
+    >
+      <Icon name="chevron-left" size={18} />
+      <Txt small>{label}</Txt>
+    </Pressable>
   );
 }
 export function Title({ children }: React.PropsWithChildren) {
@@ -135,8 +194,8 @@ export const s = StyleSheet.create({
     backgroundColor: color.card,
     borderWidth: 1,
     borderColor: color.line,
-    borderRadius: 20,
-    padding: 18,
+    borderRadius: 16,
+    padding: 20,
     gap: 12,
   },
   title: { color: color.ink, fontFamily: serif, fontSize: 33, lineHeight: 43 },

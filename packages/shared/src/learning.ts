@@ -15,6 +15,24 @@ export const personaFields = z
   })
   .strict();
 export type Persona = z.infer<typeof personaFields> & { id: string };
+export const memoryEdit = z
+  .object({
+    notes: z.string().trim().max(16000),
+    through: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    revision: z.number().int().nonnegative(),
+  })
+  .strict();
+export const contactEdit = z
+  .object({
+    persona: personaFields.partial(),
+    memory: memoryEdit.optional(),
+  })
+  .strict();
+export type ContactEdit = z.infer<typeof contactEdit>;
+export interface ContactProfile {
+  persona: Persona;
+  memory: { notes: string[]; through: number; revision: number };
+}
 export const scope = z.enum(['native', 'asr', 'chat', 'tts', 'review']);
 export type Scope = z.infer<typeof scope>;
 export interface Service {
@@ -32,7 +50,9 @@ export const profilePatch = z
       .refine((s) => {
         if (!URL.canParse(s)) return false;
         const u = new URL(s);
-        return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password && !u.search && !u.hash;
+        return (
+          ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password && !u.search && !u.hash
+        );
       }),
     model: z.string().trim().min(1).max(150),
     apiKey: z.string().max(2048),

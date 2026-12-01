@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { randomUUID } from 'node:crypto';
-import { personaFields, settingsPatch, jobKind, type CallSnapshot } from '@voicemate/shared';
+import { contactEdit, personaFields, settingsPatch, jobKind, type CallSnapshot } from '@voicemate/shared';
 import type { Store } from '@voicemate/db';
 import type { SettingsStore } from './settings.ts';
 import type { LearningService } from './learning.ts';
@@ -18,7 +18,9 @@ export function apiRoutes(
   function valid(token: string, host: string) {
     return authorize(token, host) || (tickets.get(token) ?? 0) > Date.now();
   }
-  api.use('*', bodyLimit({ maxSize: 32000 }));
+  api.use('*', (c, next) =>
+    bodyLimit({ maxSize: c.req.path.endsWith('/profile') ? 128000 : 32000 })(c, next),
+  );
   api.use('*', async (c, next) => {
     const origin = c.req.header('origin');
     if (origin && new URL(origin).host !== new URL(c.req.url).host)
@@ -52,6 +54,19 @@ export function apiRoutes(
   api.get('/personas/:id', async (c) => {
     const p = await db.persona(c.req.param('id'));
     return p ? c.json(p) : c.json({ error: '找不到伙伴' }, 404);
+  });
+  api.get('/personas/:id/profile', async (c) => {
+    const profile = await db.profile(c.req.param('id'));
+    return profile ? c.json(profile) : c.json({ error: '找不到联系人' }, 404);
+  });
+  api.patch('/personas/:id/profile', async (c) => {
+    const patch = contactEdit.safeParse(await json(c));
+    if (!patch.success) return c.json({ error: '请检查姓名、关系、人设和记忆的长度。' }, 400);
+    const result = await db.editProfile(c.req.param('id'), patch.data);
+    if (result === 'missing') return c.json({ error: '找不到联系人' }, 404);
+    if (result === 'conflict') return c.json({ error: '这份记忆已更新，请重新载入资料后编辑。' }, 409);
+    const profile = await db.profile(c.req.param('id'));
+    return profile ? c.json(profile) : c.json({ error: '找不到联系人' }, 404);
   });
   api.post('/personas', async (c) => {
     const p = personaFields.safeParse(await json(c));
