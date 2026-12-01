@@ -1,5 +1,6 @@
 import { requireNativeModule, NativeModule } from 'expo';
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { AppState } from 'react-native';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 type Events = {
   frame: (e: { chunk: string; level: number }) => void;
   finished: (e: { id: string }) => void;
@@ -27,10 +28,28 @@ export class CallAudio {
     private failure: (s: string) => void,
   ) {}
   async open() {
-    const permission = await requestRecordingPermissionsAsync();
+    const existing = await getRecordingPermissionsAsync();
+    const permission = existing.granted ? existing : await requestRecordingPermissionsAsync();
     if (this.closed) return;
     if (!permission.granted)
       throw Error('麦克风权限未开启。请在系统设置中允许 VoiceMate 使用麦克风，再拨一次。');
+    // Android's system permission dialog may temporarily background the Activity.
+    if (AppState.currentState !== 'active') {
+      await new Promise<void>((resolve, reject) => {
+        const sub = AppState.addEventListener('change', (state) => {
+          if (state === 'active') {
+            clearTimeout(timer);
+            sub.remove();
+            resolve();
+          }
+        });
+        const timer = setTimeout(() => {
+          sub.remove();
+          reject(Error('请返回 VoiceMate 后重新拨号。'));
+        }, 3000);
+      });
+    }
+    if (this.closed) return;
     const mod = (this.module = requireNativeModule<AudioModule>('VoiceAudio'));
     this.subscriptions = [
       mod.addListener('frame', ({ chunk, level }) => {

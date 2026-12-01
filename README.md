@@ -91,6 +91,8 @@ USB 调试时可运行 `adb reverse tcp:8787 tcp:8787`，在 App 设置填写 `h
 
 在安装完整 Xcode 和 CocoaPods 的 Mac 上配对 iPhone，启用开发者模式。在 `apps/mobile` 执行 `pnpm exec expo prebuild --platform ios`，打开生成的 `ios/VoiceMate.xcworkspace`，为 VoiceMate target 选择自己的签名团队。选择设备并用 Xcode 运行，或执行 `pnpm exec expo run:ios --device --configuration Release`。开发者账户如要求唯一的 Bundle ID，可在本地配置后重新生成工程。手机端填入与 Safari 相同的 HTTPS 网关。
 
+也可以在仓库的 Actions 页面手动运行 **Build iOS device IPA**。成功后下载 `VoiceMate-unsigned-device`，解压得到带 JS 资源的 `VoiceMate-unsigned.ipa`，用自己的 Apple 开发签名重签后安装。[iOS 设备构建](https://github.com/xhuandy666/blurt/actions/workflows/ios-device.yml)
+
 ### 五分钟真机验收
 
 Android APK、iPhone 主屏幕 PWA、iOS 自签 App 分别操作一次，记录设备型号、系统、网络和外放或耳机。先拒绝麦克风，检查提示并重新授权。接通后交替说英语和夹中文的句子，切换三档字幕、静音和救生圈。外放时插嘴，确认旧音频停播，静音时仍能听见伙伴。连续通话满五分钟后挂断，从历史重开并展开双方译文、播放表达卡。另拨一通断开网络，检查提示、恢复连接并重拨。记录实际时长、回声、打断是否误触和重拨结果。

@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useCallback, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import type { Persona, ServerEvent, Suggestion } from '@voicemate/shared';
 import { Call, type Phase } from './call';
 import { api, initialConnection, readConnection, saveConnection, type Connection } from './connection';
@@ -19,6 +19,8 @@ type Health = {
   available: { native: boolean; cascadeEdge: boolean; cascadeOpenAI: boolean };
 };
 function useAppModel() {
+  const pathname = usePathname();
+  const previousPath = useRef(pathname);
   const [connection, setConnection] = useState<Connection>(initialConnection);
   const [loaded, setLoaded] = useState(false),
     [personas, setPersonas] = useState<Partner[]>([]),
@@ -86,7 +88,7 @@ function useAppModel() {
     };
   }, [loaded, refresh]);
   useEffect(() => {
-    const leave = () => call.current?.hangup();
+    const leave = () => call.current?.hangup('background');
     if (Platform.OS === 'web') {
       window.addEventListener('pagehide', leave);
       return () => {
@@ -95,13 +97,19 @@ function useAppModel() {
       };
     }
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'background') leave();
+      if (s === 'background' && call.current?.audioOpened) leave();
     });
     return () => {
       sub.remove();
       leave();
     };
   }, []);
+  useEffect(() => {
+    if (previousPath.current.startsWith('/call/') && previousPath.current !== pathname) {
+      call.current?.hangup('navigation');
+    }
+    previousPath.current = pathname;
+  }, [pathname]);
   const canCall = (p: Persona, m: 'native' | 'cascade') =>
     !!health?.available[m === 'native' ? 'native' : p.tts === 'edge' ? 'cascadeEdge' : 'cascadeOpenAI'];
   function dial(p: Persona, m = p.mode) {
@@ -175,7 +183,8 @@ function useAppModel() {
     call.current = current;
     // Unlock Web Audio during the user's press, before Router mounts the call screen.
     void current.dial(connection.token, p.id, m);
-    router.navigate({ pathname: '/call/[personaId]', params: { personaId: p.id } });
+    if (pathname !== '/call/' + p.id)
+      router.navigate({ pathname: '/call/[personaId]', params: { personaId: p.id } });
   }
   async function connect(c: Connection) {
     await api(c, '/personas');

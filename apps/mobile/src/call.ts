@@ -13,6 +13,7 @@ type Hooks = {
 export class Call {
   private ws?: WebSocket;
   private audio?: CallAudio;
+  audioOpened = false;
   private ready = false;
   private turn = 'opening';
   private seen = new Set<string>();
@@ -58,6 +59,7 @@ export class Call {
         (message) => this.fail(message),
       );
       await this.audio.open();
+      this.audioOpened = true;
       if (this.ended) return;
       const ws = (this.ws = new WebSocket(this.origin.replace(/^http/, 'ws') + '/api/call'));
       this.deadline = setTimeout(() => this.fail('连接超时，请检查服务是否在线。'), 20000);
@@ -82,7 +84,7 @@ export class Call {
           ? '麦克风权限未开启。请允许此网站使用麦克风，再拨一次。'
           : e.name === 'NotFoundError'
             ? '未找到麦克风，请连接输入设备后重试。'
-            : e.message,
+            : e.message || '音频设备初始化失败，请检查麦克风和扬声器后重拨。',
       );
     }
   }
@@ -181,8 +183,9 @@ export class Call {
     if (v && this.cascade) this.send({ type: 'audio.commit', turnId: 'event-' + ++this.sequence });
     this.audio?.mute(v);
   }
-  hangup() {
+  hangup(reason = 'hangup') {
     if (this.ended) return;
+    console.info('VoiceMate lifecycle', { stage: reason, ready: this.ready });
     this.interrupt();
     this.ended = true;
     this.audio?.close();

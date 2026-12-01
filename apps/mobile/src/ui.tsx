@@ -96,6 +96,7 @@ export function Field({
   secret = false,
   multi = false,
   placeholder,
+  inputMode,
 }: {
   label: string;
   value: string;
@@ -103,6 +104,7 @@ export function Field({
   secret?: boolean;
   multi?: boolean;
   placeholder?: string;
+  inputMode?: 'text' | 'url';
 }) {
   return (
     <View style={{ gap: 4 }}>
@@ -112,6 +114,7 @@ export function Field({
         style={[s.input, multi && { minHeight: 80 }]}
         value={value}
         onChangeText={onChange}
+        inputMode={inputMode}
         secureTextEntry={secret}
         multiline={multi}
         autoCapitalize="none"

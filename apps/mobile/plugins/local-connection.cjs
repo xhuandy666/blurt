@@ -16,7 +16,7 @@ module.exports = (config) => {
         path.join(dir, 'voicemate_network.xml'),
         `<network-security-config>
   <base-config cleartextTrafficPermitted="false"/>
-  <domain-config cleartextTrafficPermitted="true"><domain>localhost</domain><domain>127.0.0.1</domain></domain-config>
+  <domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">localhost</domain><domain includeSubdomains="false">127.0.0.1</domain></domain-config>
 </network-security-config>`,
       );
       // SDK 55's RN Gradle plugin still requests Foojay 0.5, which needs Gradle 8's vendor constants.

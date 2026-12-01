@@ -9,7 +9,13 @@ export const initialConnection = (): Connection => ({
 export function validateOrigin(input: string) {
   let u: URL;
   try {
-    u = new URL(input.trim());
+    u = new URL(
+      input
+        .trim()
+        .replaceAll('：', ':')
+        .replaceAll('／', '/')
+        .replace(/[。．]/g, '.'),
+    );
   } catch {
     throw Error('请填写完整服务器地址，例如 https://voice.example.com。');
   }

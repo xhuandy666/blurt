@@ -59,7 +59,7 @@ function ServiceEditor({
             : '当前服务使用无密钥连接。'}
         {scope === 'review' ? ' 复盘单独配置，通话可独立使用。' : ''}
       </Txt>
-      <Field label="接口地址" value={url} onChange={setUrl} />
+      <Field label="接口地址" inputMode="url" value={url} onChange={setUrl} />
       <Field label="模型名称" value={model} onChange={setModel} />
       <Field label="服务密钥" value={key} onChange={setKey} secret />
       {url.trim().replace(/\/+$/, '') !== current.baseUrl && (
@@ -175,6 +175,7 @@ export default function Settings() {
         ) : (
           <Field
             label="服务器地址"
+            inputMode="url"
             value={origin}
             placeholder="https://voice.example.com"
             onChange={(v) => {

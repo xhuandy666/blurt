@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useVoice } from '../../src/state';
 import { Page, Txt, Act, Avatar, Title, color, s } from '../../src/ui';
 const stateNames = {
@@ -16,9 +16,6 @@ export default function CallPage() {
     { personaId } = useLocalSearchParams<{ personaId: string }>(),
     [sub, setSub] = useState(0),
     [now, setNow] = useState(Date.now);
-  const leave = useRef(a.hangup);
-  leave.current = a.hangup;
-  useFocusEffect(React.useCallback(() => () => leave.current(), []));
   const active = !['idle', 'ended'].includes(a.phase),
     p = active ? a.partner : a.personas.find((p) => p.id === personaId);
   useEffect(() => {
