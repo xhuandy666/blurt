@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "name": "@voicemate/db",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@libsql/client": "^0.15.0",
+    "drizzle-orm": "^0.45.0",
+    "@voicemate/shared": "workspace:*"
+  }
+}

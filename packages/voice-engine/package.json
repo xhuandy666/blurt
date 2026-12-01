@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "name": "@voicemate/voice-engine",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@voicemate/shared": "workspace:*",
+    "mpg123-decoder": "1.0.3",
+    "msedge-tts": "2.1.1",
+    "ws": "^8.18.0"
+  }
+}

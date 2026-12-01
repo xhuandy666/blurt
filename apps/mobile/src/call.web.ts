@@ -1,0 +1,208 @@
+import { audioConfig, type ClientEvent, type ServerEvent, type Suggestion } from '@voicemate/shared';
+import { CallAudio } from './audio.web';
+
+export type Phase = 'idle' | 'connecting' | 'thinking' | 'speaking' | 'listening' | 'ended';
+type Hooks = {
+  phase(p: Phase): void;
+  transcript(e: Extract<ServerEvent, { type: 'transcript' }>): void;
+  error(s: string): void;
+  level(n: number): void;
+  ready(session: string): void;
+  help(items: Suggestion[], loading: boolean, error?: string): void;
+};
+export class Call {
+  private ws?: WebSocket;
+  private audio?: CallAudio;
+  private ready = false;
+  private turn = 'opening';
+  private seen = new Set<string>();
+  private request?: string;
+  private cascade = false;
+  private ended = false;
+  private released = false;
+  private activeReply?: string;
+  private cancelled = new Set<string>();
+  private deadline?: ReturnType<typeof setTimeout>;
+  private started = performance.now();
+  private measuredReply?: string;
+  private endpointAt?: number;
+  private lastVoiceAt?: number;
+  constructor(private hooks: Hooks) {}
+  async dial(token: string, personaId = 'milo', mode: 'native' | 'cascade' = 'native') {
+    try {
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+        throw Error('麦克风需要安全连接。请使用本机 localhost 或手机信任的 HTTPS 地址。');
+      this.hooks.phase('connecting');
+      this.audio = new CallAudio(
+        (chunk) => {
+          if (!this.ready || this.ended) return;
+          if ((this.ws?.bufferedAmount ?? 0) > 240000) {
+            this.fail('网络发送过慢，请重新拨号。');
+            return;
+          }
+          this.send({ type: 'audio.input', chunk });
+        },
+        () => this.interrupt(),
+        (id) => {
+          if (id !== this.activeReply) return;
+          this.send({ type: 'playback.finished', messageId: id });
+          this.activeReply = undefined;
+          this.hooks.phase('listening');
+        },
+        (n) => {
+          if (n >= 0.035) this.lastVoiceAt = performance.now();
+          this.hooks.level(n);
+        },
+      );
+      await this.audio.open();
+      if (this.ended) return;
+      const ws = (this.ws = new WebSocket(
+        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/call',
+      ));
+      this.deadline = setTimeout(() => this.fail('连接超时，请检查服务是否在线。'), 20000);
+      ws.onopen = () => this.send({ type: 'session.start', personaId, mode, token, audioConfig });
+      ws.onmessage = ({ data }) => {
+        try {
+          this.receive(JSON.parse(data));
+        } catch {
+          this.fail('收到无法播放的通话数据。');
+        }
+      };
+      ws.onerror = () => this.fail('连接失败，请检查服务地址或网络。');
+      ws.onclose = () => {
+        if (!this.ended) this.fail('通话连接已断开，可以重新拨号。');
+        this.release();
+      };
+    } catch (err) {
+      if (this.ended) return;
+      const e = err as Error;
+      this.fail(
+        e.name === 'NotAllowedError'
+          ? '麦克风权限未开启。请允许此网站使用麦克风，再拨一次。'
+          : e.name === 'NotFoundError'
+            ? '未找到麦克风，请连接输入设备后重试。'
+            : e.message,
+      );
+    }
+  }
+  private send(e: ClientEvent) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(e));
+  }
+  private receive(e: ServerEvent) {
+    if (this.released) return;
+    if (e.type === 'error') {
+      this.fail(e.message);
+      return;
+    }
+    if (e.type === 'transcript') {
+      if (!this.seen.has(e.messageId)) {
+        this.seen.add(e.messageId);
+        this.turn = e.messageId;
+        this.request = undefined;
+        this.hooks.help([], false);
+      }
+      this.hooks.transcript(e);
+      return;
+    }
+    if (e.type === 'session.ended') {
+      this.ended = true;
+      this.release();
+      return;
+    }
+    if (this.ended) return;
+    switch (e.type) {
+      case 'session.ready':
+        this.ready = true;
+        clearTimeout(this.deadline);
+        this.cascade = e.providerMode === 'cascade';
+        this.hooks.ready(e.sessionId);
+        this.hooks.phase('listening');
+        console.info('VoiceMate timing', {
+          stage: 'ready',
+          ms: Math.round(performance.now() - this.started),
+        });
+        break;
+      case 'lifeline.error':
+      case 'lifeline.suggestions':
+        if (e.requestId === this.request && e.turnId === this.turn) {
+          this.request = undefined;
+          this.hooks.help(
+            e.type === 'lifeline.suggestions' ? e.suggestions : [],
+            false,
+            e.type === 'lifeline.error' ? e.message : undefined,
+          );
+        }
+        break;
+      case 'state.changed':
+        if (e.messageId) this.activeReply = e.messageId;
+        if (e.state === 'thinking' && !e.messageId) this.endpointAt = performance.now();
+        this.hooks.phase(e.state);
+        break;
+      case 'audio.chunk':
+        if (this.cancelled.has(e.messageId)) return;
+        this.activeReply = e.messageId;
+        if (this.measuredReply !== e.messageId) {
+          this.measuredReply = e.messageId;
+          const now = performance.now();
+          console.info('VoiceMate timing', {
+            stage: 'first_audio',
+            callMs: Math.round(now - this.started),
+            endpointToPacketMs: this.endpointAt && Math.round(now - this.endpointAt),
+            lastLoudFrameToPacketMs: this.lastVoiceAt && Math.round(now - this.lastVoiceAt),
+          });
+        }
+        this.audio?.play(e.messageId, e.chunk);
+        this.hooks.phase('speaking');
+        break;
+      case 'audio.done':
+        if (!this.cancelled.has(e.messageId)) this.audio?.done(e.messageId);
+        break;
+      case 'playback.clear':
+        if (e.messageId === this.activeReply) this.interrupt();
+        break;
+    }
+  }
+  private interrupt() {
+    const id = this.activeReply;
+    if (!id || this.cancelled.has(id)) return;
+    this.cancelled.add(id);
+    this.activeReply = undefined;
+    this.send({ type: 'control.interrupt', messageId: id, playedMs: this.audio?.clear() ?? 0 });
+    this.hooks.phase('listening');
+  }
+  lifeline() {
+    if (!this.ready || this.ended || this.request) return;
+    this.request = crypto.randomUUID();
+    this.hooks.help([], true);
+    this.send({ type: 'lifeline.request', requestId: this.request, turnId: this.turn });
+  }
+  mute(v: boolean) {
+    if (v && this.cascade) this.send({ type: 'audio.commit', turnId: crypto.randomUUID() });
+    this.audio?.mute(v);
+  }
+  hangup() {
+    if (this.ended) return;
+    this.interrupt();
+    this.ended = true;
+    this.audio?.close();
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.send({ type: 'session.end' });
+      clearTimeout(this.deadline);
+      this.deadline = setTimeout(() => this.release(), 2500);
+    } else this.release();
+  }
+  private fail(message: string) {
+    if (this.ended) return;
+    this.hooks.error(message);
+    this.ended = true;
+    this.release();
+  }
+  private release() {
+    if (this.released) return;
+    this.released = true;
+    clearTimeout(this.deadline);
+    this.audio?.close();
+    this.ws?.close();
+    this.hooks.phase('ended');
+  }
+}

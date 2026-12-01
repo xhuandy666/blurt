@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "type": "module",
+  "name": "@voicemate/server",
+  "dependencies": {
+    "hono": "^4.9.0",
+    "@hono/node-server": "^1.19.0",
+    "ws": "^8.18.0",
+    "@voicemate/shared": "workspace:*",
+    "@voicemate/db": "workspace:*",
+    "@voicemate/voice-engine": "workspace:*",
+    "@voicemate/persona": "workspace:*"
+  }
+}

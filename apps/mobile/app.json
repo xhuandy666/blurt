@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "VoiceMate",
+    "slug": "voicemate",
+    "scheme": "voicemate",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "plugins": [
+      "expo-router",
+      "expo-dev-client"
+    ],
+    "web": {
+      "output": "single",
+      "bundler": "metro"
+    },
+    "ios": {
+      "bundleIdentifier": "dev.voicemate.app",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "用麦克风与口语伙伴通话和测试实时采音。"
+      }
+    },
+    "android": {
+      "package": "dev.voicemate.app",
+      "permissions": [
+        "RECORD_AUDIO"
+      ]
+    }
+  }
+}

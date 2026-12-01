@@ -1,0 +1,26 @@
+{
+  "name": "voicemate",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "start": "node --import tsx apps/server/src/index.ts",
+    "dev": "node --watch --import tsx apps/server/src/index.ts",
+    "typecheck": "tsc -p tsconfig.json && pnpm --filter @voicemate/mobile typecheck",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:browser": "node --import tsx tests/browser-smoke.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.0",
+    "playwright-core": "1.58.2",
+    "tsx": "^4.20.0",
+    "turbo": "^2.5.0",
+    "typescript": "~5.9.3",
+    "ws": "^8.18.0"
+  }
+}

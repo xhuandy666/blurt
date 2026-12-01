@@ -1,0 +1,202 @@
+import type { Client, InStatement } from '@libsql/client';
+import { randomUUID } from 'node:crypto';
+import type { CallSnapshot, Persona, JobKind, ReviewData } from '@voicemate/shared';
+
+export const learningTables = `
+CREATE TABLE IF NOT EXISTS personas(id TEXT PRIMARY KEY, body TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS service_settings(scope TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS snapshots(session TEXT PRIMARY KEY REFERENCES sessions(id), value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs(session TEXT NOT NULL REFERENCES sessions(id), kind TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, token TEXT, error TEXT,
+ PRIMARY KEY(session,kind));
+CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(state,kind);
+CREATE TABLE IF NOT EXISTS summaries(session TEXT PRIMARY KEY REFERENCES sessions(id), points TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cards(session TEXT NOT NULL, message TEXT NOT NULL, expression TEXT NOT NULL,
+ explanation TEXT NOT NULL, audio BLOB, PRIMARY KEY(session,message),
+ FOREIGN KEY(session,message) REFERENCES messages(session,id));
+CREATE TABLE IF NOT EXISTS translations(session TEXT NOT NULL,message TEXT NOT NULL,source TEXT NOT NULL,
+ translation TEXT NOT NULL, PRIMARY KEY(session,message,source),FOREIGN KEY(session,message) REFERENCES messages(session,id));
+CREATE TABLE IF NOT EXISTS lifeline_uses(session TEXT NOT NULL,message TEXT NOT NULL,PRIMARY KEY(session,message),
+ FOREIGN KEY(session,message) REFERENCES messages(session,id));
+CREATE INDEX IF NOT EXISTS persona_history ON sessions(persona,started DESC);
+UPDATE jobs SET state='pending',token=NULL WHERE state='running';
+`;
+export function queueJobs(id: string): InStatement[] {
+  return ['summary', 'review'].map((kind) => ({
+    sql: `INSERT OR IGNORE INTO jobs(session,kind)
+    SELECT id,? FROM sessions WHERE id=? AND ended IS NOT NULL`,
+    args: [kind, id],
+  }));
+}
+export function learningStore(client: Client) {
+  const run = (sql: string, ...args: (string | number | null | Buffer)[]) => client.execute({ sql, args });
+  return {
+    seed: (personas: readonly Persona[]) =>
+      client.batch(
+        personas.map((p) => ({
+          sql: 'INSERT OR IGNORE INTO personas(id,body) VALUES (?,?)',
+          args: [p.id, JSON.stringify(p)],
+        })),
+        'write',
+      ),
+    personas: async () =>
+      (await run('SELECT body FROM personas WHERE archived=0 ORDER BY rowid')).rows.map(
+        (r) => JSON.parse(String(r.body)) as Persona,
+      ),
+    persona: async (id: string) => {
+      const row = (await run('SELECT body FROM personas WHERE id=? AND archived=0', id)).rows[0];
+      return row ? (JSON.parse(String(row.body)) as Persona) : undefined;
+    },
+    createPersona: (p: Persona) => run('INSERT INTO personas(id,body) VALUES(?,?)', p.id, JSON.stringify(p)),
+    patchPersona: async (id: string, patch: object) => {
+      const row = (
+        await run(
+          'UPDATE personas SET body=json_patch(body,?) WHERE id=? AND archived=0 RETURNING body',
+          JSON.stringify(patch),
+          id,
+        )
+      ).rows[0];
+      return row && (JSON.parse(String(row.body)) as Persona);
+    },
+    archivePersona: async (id: string) =>
+      (await run('UPDATE personas SET archived=1 WHERE id=? AND archived=0', id)).rowsAffected,
+    settings: async () =>
+      Object.fromEntries(
+        (await run('SELECT scope,value FROM service_settings')).rows.map((r) => [
+          String(r.scope),
+          JSON.parse(String(r.value)),
+        ]),
+      ),
+    setSettings: (entries: Record<string, object>) =>
+      client.batch(
+        Object.entries(entries).map(([scope, value]) => ({
+          sql: 'INSERT OR REPLACE INTO service_settings(scope,value) VALUES(?,?)',
+          args: [scope, JSON.stringify(value)],
+        })),
+        'write',
+      ),
+    markHelp: (id: string, message: string) =>
+      run('INSERT OR IGNORE INTO lifeline_uses VALUES(?,?)', id, message),
+    history: async (persona: string | null, cursor: number) =>
+      (
+        await run(
+          `SELECT id,persona,started,ended,voice,model,rowid AS cursor FROM sessions
+      WHERE ended IS NOT NULL AND (? IS NULL OR persona=?) AND rowid<? ORDER BY rowid DESC LIMIT 30`,
+          persona,
+          persona,
+          cursor,
+        )
+      ).rows,
+    memory: async (persona: string) => {
+      const summaries = (
+        await run(
+          `SELECT s.id,u.points FROM sessions s JOIN summaries u ON u.session=s.id
+        WHERE s.persona=? AND json_array_length(u.points)>0 ORDER BY s.started DESC,s.rowid DESC LIMIT 3`,
+          persona,
+        )
+      ).rows;
+      const points = summaries.flatMap((r) => JSON.parse(String(r.points)) as string[]);
+      const latest = (
+        await run(
+          `SELECT id FROM sessions WHERE persona=? AND ended IS NOT NULL
+        ORDER BY started DESC,rowid DESC LIMIT 1`,
+          persona,
+        )
+      ).rows[0];
+      if (latest && !summaries.some((r) => r.id === latest.id)) {
+        const fallback = (
+          await run(
+            `SELECT content FROM messages WHERE session=? AND role='user' AND status='final'
+          AND length(trim(content))>0 ORDER BY ordinal DESC LIMIT 3`,
+            String(latest.id),
+          )
+        ).rows;
+        points.push(...fallback.reverse().map((r) => String(r.content).slice(0, 600)));
+      }
+      return [...new Set(points)];
+    },
+    queue: (id: string) => client.batch(queueJobs(id), 'write'),
+    claim: async (kind: JobKind) => {
+      const token = randomUUID();
+      const row = (
+        await run(
+          `UPDATE jobs SET state='running',attempts=attempts+1,error=NULL,token=?
+        WHERE rowid=(SELECT rowid FROM jobs WHERE state='pending' AND kind=? ORDER BY rowid LIMIT 1)
+        RETURNING session`,
+          token,
+          kind,
+        )
+      ).rows[0];
+      return row ? { session: String(row.session), kind, token } : undefined;
+    },
+    finishJob: async (
+      job: { session: string; kind: JobKind; token: string },
+      result: { points?: string[]; cards?: ReviewData['cards']; error?: string },
+    ) => {
+      const guard = "EXISTS (SELECT 1 FROM jobs WHERE session=? AND kind=? AND token=? AND state='running')";
+      const owner = [job.session, job.kind, job.token];
+      const writes: InStatement[] = [];
+      if (result.points)
+        writes.push({
+          sql: 'INSERT OR REPLACE INTO summaries(session,points) SELECT ?,? WHERE ' + guard,
+          args: [job.session, JSON.stringify(result.points), ...owner],
+        });
+      for (const c of result.cards ?? [])
+        writes.push({
+          sql:
+            'INSERT OR IGNORE INTO cards(session,message,expression,explanation) SELECT ?,?,?,? WHERE ' +
+            guard,
+          args: [job.session, c.messageId, c.nativeExpression, c.explanation, ...owner],
+        });
+      writes.push({
+        sql: 'UPDATE jobs SET state=?,error=?,token=NULL WHERE session=? AND kind=? AND token=?',
+        args: [result.error ? 'failed' : 'completed', result.error ?? null, ...owner],
+      });
+      await client.batch(writes, 'write');
+    },
+    retry: async (id: string, kind: JobKind) =>
+      (
+        await run(
+          "UPDATE jobs SET state='pending',error=NULL WHERE session=? AND kind=? AND state='failed'",
+          id,
+          kind,
+        )
+      ).rowsAffected,
+    reviewParts: async (id: string) => {
+      const [snap, jobs, summary, cards] = await client.batch(
+        [
+          'SELECT value FROM snapshots WHERE session=?',
+          'SELECT kind,state,error FROM jobs WHERE session=?',
+          'SELECT points FROM summaries WHERE session=?',
+          'SELECT message AS messageId,expression AS nativeExpression,explanation FROM cards WHERE session=?',
+        ].map((sql) => ({ sql, args: [id] })),
+        'read',
+      );
+      return {
+        snapshot: snap!.rows[0] ? (JSON.parse(String(snap!.rows[0].value)) as CallSnapshot) : null,
+        jobs: jobs!.rows.map((r) => ({ kind: r.kind, state: r.state, error: r.error })) as ReviewData['jobs'],
+        points: summary!.rows[0] ? (JSON.parse(String(summary!.rows[0].points)) as string[]) : [],
+        cards: cards!.rows.map((r) => ({
+          messageId: String(r.messageId),
+          nativeExpression: String(r.nativeExpression),
+          explanation: String(r.explanation),
+        })),
+      };
+    },
+    getTranslation: async (id: string, msg: string, source: string) =>
+      (
+        await run(
+          'SELECT translation FROM translations WHERE session=? AND message=? AND source=?',
+          id,
+          msg,
+          source,
+        )
+      ).rows[0]?.translation as string | undefined,
+    saveTranslation: (id: string, msg: string, source: string, text: string) =>
+      run('INSERT OR IGNORE INTO translations VALUES(?,?,?,?)', id, msg, source, text),
+    card: async (id: string, msg: string) =>
+      (await run('SELECT expression,audio FROM cards WHERE session=? AND message=?', id, msg)).rows[0],
+    saveAudio: (id: string, msg: string, wav: Buffer) =>
+      run('UPDATE cards SET audio=? WHERE session=? AND message=? AND audio IS NULL', wav, id, msg),
+  };
+}

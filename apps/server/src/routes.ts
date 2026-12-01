@@ -1,0 +1,153 @@
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { randomUUID } from 'node:crypto';
+import { personaFields, settingsPatch, jobKind, type CallSnapshot } from '@voicemate/shared';
+import type { Store } from '@voicemate/db';
+import type { SettingsStore } from './settings.ts';
+import type { LearningService } from './learning.ts';
+
+export function apiRoutes(
+  db: Store,
+  settings: SettingsStore,
+  learn: LearningService,
+  authorize: (token: string, host: string) => boolean,
+  endCall: (id: string) => Promise<void>,
+) {
+  const api = new Hono();
+  const tickets = new Map<string, number>();
+  function valid(token: string, host: string) {
+    return authorize(token, host) || (tickets.get(token) ?? 0) > Date.now();
+  }
+  api.use('*', bodyLimit({ maxSize: 32000 }));
+  api.use('*', async (c, next) => {
+    const origin = c.req.header('origin');
+    if (origin && new URL(origin).host !== new URL(c.req.url).host)
+      return c.json({ error: '来源不匹配' }, 403);
+    await next();
+  });
+  api.post('/auth', async (c) => {
+    const body = await json(c);
+    if (!authorize(typeof body?.token === 'string' ? body.token : '', new URL(c.req.url).hostname))
+      return c.json({ error: '访问口令不正确' }, 401);
+    for (const [t, expiry] of tickets) if (expiry <= Date.now()) tickets.delete(t);
+    const token = randomUUID();
+    tickets.set(token, Date.now() + 3600000);
+    return c.json({ token, expiresIn: 3600 });
+  });
+  api.use('*', async (c, next) => {
+    if (!valid(c.req.header('authorization')?.replace(/^Bearer /, '') ?? '', new URL(c.req.url).hostname))
+      return c.json({ error: '需要访问口令' }, 401);
+    await next();
+  });
+  api.get('/settings', async (c) => c.json(await settings.masked()));
+  api.patch('/settings', async (c) => {
+    const p = settingsPatch.safeParse(await json(c));
+    if (!p.success) return c.json({ error: '服务配置格式无效' }, 400);
+    await settings.patch(p.data);
+    return c.json(await settings.masked());
+  });
+  api.get('/personas', async (c) => c.json(await db.personas()));
+  api.get('/personas/:id', async (c) => {
+    const p = await db.persona(c.req.param('id'));
+    return p ? c.json(p) : c.json({ error: '找不到伙伴' }, 404);
+  });
+  api.post('/personas', async (c) => {
+    const p = personaFields.safeParse(await json(c));
+    if (!p.success) return c.json({ error: '人设字段无效' }, 400);
+    const persona = { ...p.data, id: randomUUID() };
+    await db.createPersona(persona);
+    return c.json(persona, 201);
+  });
+  api.patch('/personas/:id', async (c) => {
+    const p = personaFields.partial().safeParse(await json(c));
+    if (!p.success) return c.json({ error: '人设字段无效' }, 400);
+    const updated = await db.patchPersona(c.req.param('id'), p.data);
+    return updated ? c.json(updated) : c.json({ error: '找不到伙伴' }, 404);
+  });
+  api.delete('/personas/:id', async (c) =>
+    (await db.archivePersona(c.req.param('id'))) ? c.body(null, 204) : c.json({ error: '找不到伙伴' }, 404),
+  );
+  api.get('/sessions', async (c) => {
+    const cursor = Number(c.req.query('cursor') ?? Number.MAX_SAFE_INTEGER);
+    if (!Number.isSafeInteger(cursor) || cursor <= 0) return c.json({ error: '分页游标无效' }, 400);
+    const rows = await db.history(c.req.query('personaId') ?? null, cursor);
+    return c.json({ sessions: rows, nextCursor: rows.length === 30 ? rows.at(-1)?.cursor : null });
+  });
+  api.get('/sessions/:id', async (c) => {
+    const row = await db.read(c.req.param('id'));
+    return row ? c.json(row) : c.json({ error: '找不到通话' }, 404);
+  });
+  api.post('/sessions/:id/end', async (c) => {
+    const id = c.req.param('id');
+    await endCall(id);
+    const row = await db.read(id);
+    return row ? c.json({ sessionId: id, ended: row.ended }) : c.json({ error: '找不到通话' }, 404);
+  });
+  api.get('/sessions/:id/review', async (c) => {
+    const id = c.req.param('id'),
+      row = await db.read(id);
+    if (!row) return c.json({ error: '找不到通话' }, 404);
+    let parts = await db.reviewParts(id);
+    if (row.ended && !parts.jobs.length) {
+      await db.queue(id);
+      learn.wake();
+      parts = await db.reviewParts(id);
+    }
+    return c.json({ ...row, ...parts });
+  });
+  api.post('/sessions/:id/jobs/:kind/retry', async (c) => {
+    const kind = jobKind.safeParse(c.req.param('kind'));
+    if (!kind.success) return c.json({ error: '任务类型无效' }, 400);
+    const id = c.req.param('id');
+    if (!(await db.read(id))) return c.json({ error: '找不到通话' }, 404);
+    if (!(await db.retry(id, kind.data))) return c.json({ error: '只有失败的任务可以重试' }, 409);
+    learn.wake();
+    return c.json({ state: 'pending' }, 202);
+  });
+  api.post('/sessions/:id/messages/:message/translation', async (c) => {
+    const id = c.req.param('id'),
+      row = await db.read(id),
+      msg = row?.messages.find((m) => m.id === c.req.param('message'));
+    if (!msg) return c.json({ error: '找不到发言' }, 404);
+    if (!row?.ended || !msg.content.trim() || msg.status !== 'final')
+      return c.json({ error: '发言尚未完成' }, 409);
+    try {
+      return c.json({ translation: await learn.translation(id, msg.id, msg.content) });
+    } catch {
+      return c.json({ error: '翻译失败，可以重试。' }, 502);
+    }
+  });
+  api.post('/sessions/:id/cards/:message/audio', async (c) => {
+    const id = c.req.param('id'),
+      row = await db.read(id);
+    if (!row) return c.json({ error: '找不到通话' }, 404);
+    const { snapshot } = await db.reviewParts(id);
+    const speech: CallSnapshot['speech'] = snapshot?.speech ?? {
+      provider: 'openai',
+      voice: row.voice,
+      model: 'gpt-4o-mini-tts',
+      baseUrl: 'https://api.openai.com/v1',
+    };
+    try {
+      const audio = await learn.audio(id, c.req.param('message'), speech);
+      return audio
+        ? c.body(new Uint8Array(audio), 200, {
+            'Content-Type': 'audio/wav',
+            'Cache-Control': 'private, no-store',
+          })
+        : c.json({ error: '找不到表达卡' }, 404);
+    } catch {
+      return c.json({ error: '朗读失败，请检查本次通话音色对应的 TTS 配置。' }, 502);
+    }
+  });
+  api.onError((_err, c) => c.json({ error: '操作失败，请检查服务端配置或数据目录。' }, 500));
+  return { api, valid };
+}
+async function json(c: Context) {
+  if (!c.req.header('content-type')?.includes('application/json')) return null;
+  try {
+    return await c.req.json();
+  } catch {
+    return null;
+  }
+}

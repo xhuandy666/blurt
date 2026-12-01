@@ -1,0 +1,79 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { scope, type Services } from '../packages/shared/src/index.ts';
+
+// All model traffic in the integration suite terminates on loopback.
+export async function modelFixture(apiKey: string) {
+  const requests: { path: string; body: any }[] = [];
+  const controls = { pauseSummary: false, failReview: false, delayFirstSpeech: false };
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(Buffer.from(c));
+    const path = req.url!,
+      raw = Buffer.concat(chunks);
+    if (path.endsWith('/audio/transcriptions')) {
+      requests.push({ path, body: raw });
+      res.end(JSON.stringify({ text: 'I have a 面试 tomorrow.' }));
+      return;
+    }
+    const body = JSON.parse(raw.toString());
+    requests.push({ path, body });
+    if (path.endsWith('/audio/speech')) {
+      const first = body.input === 'Hey there!';
+      if (first && controls.delayFirstSpeech) await new Promise((r) => setTimeout(r, 180));
+      res.end(Buffer.alloc(4800, first ? 1 : 2));
+      return;
+    }
+    if (body.stream) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const text of ['Hey there! ', 'How was your day?'])
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n');
+      res.end('data: [DONE]\n\n');
+      return;
+    }
+    const prompt = body.messages[0].content;
+    let answer: unknown;
+    if (prompt.includes('Extract 3')) {
+      if (controls.pauseSummary) return;
+      answer = { points: ['Interview tomorrow'] };
+    } else if (prompt.includes('nativeExpression')) {
+      if (controls.failReview) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      const pairs = JSON.parse(body.messages[1].content) as { messageId: string; original: string }[];
+      answer = {
+        cards: pairs
+          .filter((p) => p.original.includes('面试'))
+          .map((p) => ({
+            messageId: p.messageId,
+            nativeExpression: 'I have an interview tomorrow.',
+            explanation: '面试可以用 interview。',
+          })),
+      };
+    } else if (prompt.includes('Translate')) answer = { translation: '我明天有一场面试。' };
+    else
+      answer = {
+        suggestions: [
+          { targetText: 'I feel ready.', nativeHint: '我准备好了。' },
+          { targetText: 'Any tips?', nativeHint: '有什么建议吗？' },
+        ],
+      };
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1';
+  const services = () =>
+    Object.fromEntries(scope.options.map((k) => [k, { baseUrl, apiKey, model: 'test-' + k }])) as Services;
+  return {
+    services,
+    requests,
+    controls,
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}
