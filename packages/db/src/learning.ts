@@ -43,11 +43,25 @@ export function learningStore(client: Client) {
       (await run('SELECT body FROM personas WHERE archived=0 ORDER BY rowid')).rows.map(
         (r) => JSON.parse(String(r.body)) as Persona,
       ),
+    personasWithLastCall: async () =>
+      (
+        await run(`SELECT p.body,s.started,json_extract(u.points,'$[0]') AS preview
+        FROM personas p LEFT JOIN sessions s ON s.id=(SELECT id FROM sessions
+          WHERE persona=p.id AND ended IS NOT NULL ORDER BY started DESC,rowid DESC LIMIT 1)
+        LEFT JOIN summaries u ON u.session=s.id WHERE p.archived=0 ORDER BY p.rowid`)
+      ).rows.map((r) => ({
+        ...(JSON.parse(String(r.body)) as Persona),
+        lastCall:
+          r.started === null
+            ? null
+            : { started: Number(r.started), preview: r.preview === null ? null : String(r.preview) },
+      })),
     persona: async (id: string) => {
       const row = (await run('SELECT body FROM personas WHERE id=? AND archived=0', id)).rows[0];
       return row ? (JSON.parse(String(row.body)) as Persona) : undefined;
     },
-    createPersona: (p: Persona) => run('INSERT INTO personas(id,body) VALUES(?,?)', p.id, JSON.stringify(p)),
+    createPersona: (p: Persona) =>
+      run('INSERT INTO personas(id,body) VALUES(?,?)', p.id, JSON.stringify(p)),
     patchPersona: async (id: string, patch: object) => {
       const row = (
         await run(
@@ -80,8 +94,10 @@ export function learningStore(client: Client) {
     history: async (persona: string | null, cursor: number) =>
       (
         await run(
-          `SELECT id,persona,started,ended,voice,model,rowid AS cursor FROM sessions
-      WHERE ended IS NOT NULL AND (? IS NULL OR persona=?) AND rowid<? ORDER BY rowid DESC LIMIT 30`,
+          `SELECT s.id,s.persona,s.started,s.ended,s.voice,s.model,s.rowid AS cursor,
+       json_extract(x.value,'$.persona.name') AS name,json_extract(u.points,'$[0]') AS preview
+       FROM sessions s LEFT JOIN snapshots x ON x.session=s.id LEFT JOIN summaries u ON u.session=s.id
+       WHERE s.ended IS NOT NULL AND (? IS NULL OR s.persona=?) AND s.rowid<? ORDER BY s.rowid DESC LIMIT 30`,
           persona,
           persona,
           cursor,
@@ -133,7 +149,8 @@ export function learningStore(client: Client) {
       job: { session: string; kind: JobKind; token: string },
       result: { points?: string[]; cards?: ReviewData['cards']; error?: string },
     ) => {
-      const guard = "EXISTS (SELECT 1 FROM jobs WHERE session=? AND kind=? AND token=? AND state='running')";
+      const guard =
+        "EXISTS (SELECT 1 FROM jobs WHERE session=? AND kind=? AND token=? AND state='running')";
       const owner = [job.session, job.kind, job.token];
       const writes: InStatement[] = [];
       if (result.points)
@@ -174,7 +191,11 @@ export function learningStore(client: Client) {
       );
       return {
         snapshot: snap!.rows[0] ? (JSON.parse(String(snap!.rows[0].value)) as CallSnapshot) : null,
-        jobs: jobs!.rows.map((r) => ({ kind: r.kind, state: r.state, error: r.error })) as ReviewData['jobs'],
+        jobs: jobs!.rows.map((r) => ({
+          kind: r.kind,
+          state: r.state,
+          error: r.error,
+        })) as ReviewData['jobs'],
         points: summary!.rows[0] ? (JSON.parse(String(summary!.rows[0].points)) as string[]) : [],
         cards: cards!.rows.map((r) => ({
           messageId: String(r.messageId),

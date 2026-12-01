@@ -7,7 +7,9 @@
     "orientation": "portrait",
     "plugins": [
       "expo-router",
-      "expo-dev-client"
+      "expo-dev-client",
+      "expo-secure-store",
+      "./plugins/local-connection.cjs"
     ],
     "web": {
       "output": "single",
@@ -16,14 +18,16 @@
     "ios": {
       "bundleIdentifier": "dev.voicemate.app",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "用麦克风与口语伙伴通话和测试实时采音。"
+        "NSMicrophoneUsageDescription": "与口语伙伴实时通话时使用麦克风。"
       }
     },
     "android": {
       "package": "dev.voicemate.app",
       "permissions": [
-        "RECORD_AUDIO"
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS"
       ]
-    }
+    },
+    "icon": "./public/icon-512.png"
   }
 }

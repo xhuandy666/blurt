@@ -13,7 +13,10 @@ const browser = await chromium.launch({
   ],
 });
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, permissions: ['microphone'] });
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    permissions: ['microphone'],
+  });
   const errors: string[] = [];
   page.on('pageerror', (e) => {
     errors.push(e.message);
@@ -24,6 +27,8 @@ try {
   await f.inbox.take('response.create');
   const frame = await f.inbox.take('input_audio_buffer.append');
   assert.equal(Buffer.from(frame.audio, 'base64').length, 960);
+  const duration = Number(process.env.VOICEMATE_SMOKE_SECONDS || 0);
+  const holdUntil = Date.now() + duration * 1000;
   f.greeting(3);
   await page.getByText('Hey! How was your day?').waitFor();
   f.send({ type: 'input_audio_buffer.speech_started', item_id: 'user-1' });
@@ -35,6 +40,12 @@ try {
     item_id: 'user-1',
     transcript: 'I have a 面试 tomorrow.',
   });
+  await page.getByText('I have a 面试 tomorrow.').waitFor();
+  await page.getByRole('button', { name: '全部字幕' }).click();
+  assert.equal(await page.getByText('I have a 面试 tomorrow.').count(), 0);
+  await page.getByRole('button', { name: '只看对方' }).click();
+  await page.getByText('盲听模式已开启').waitFor();
+  await page.getByRole('button', { name: '盲听' }).click();
   await page.getByText('I have a 面试 tomorrow.').waitFor();
   await page.getByRole('button', { name: '静音', exact: true }).click();
   await page.getByRole('button', { name: '取消静音' }).waitFor();
@@ -58,15 +69,56 @@ try {
   f.send({ type: 'response.done', response: { id: 'reply-2', status: 'completed' } });
   await page.getByText('Good luck with the interview!').waitFor();
   await page.getByText('正在听你说').waitFor();
+  await page.getByRole('button', { name: '取消静音' }).click();
+  while (Date.now() < holdUntil) {
+    await f.inbox.take('input_audio_buffer.append');
+    await page.waitForTimeout(Math.min(5000, holdUntil - Date.now()));
+  }
   await page.getByRole('button', { name: /挂断/ }).click();
   await page.getByRole('button', { name: /再拨一次/ }).waitFor();
   await page.getByRole('heading', { name: '通话复盘' }).waitFor();
-  const userRow = page.locator('.review-line').filter({ hasText: 'I have a 面试 tomorrow.' });
+  const userRow = page.getByTestId('review-line').filter({ hasText: 'I have a 面试 tomorrow.' });
   await userRow.getByRole('button', { name: '查看译文' }).click();
   await userRow.getByText('我明天有一场面试。').waitFor();
   await userRow.getByText('有更地道的说法').click();
   await userRow.getByRole('button', { name: '听伙伴朗读' }).click();
   await userRow.locator('audio[src^="blob:"]').waitFor();
+  const reviewUrl = page.url();
+  await page.reload();
+  await page.getByTestId('review-line').filter({ hasText: 'I have a 面试 tomorrow.' }).waitFor();
+  await page.getByRole('button', { name: '返回伙伴' }).click();
+  await page.getByRole('button', { name: '查看记录' }).click();
+  await page.getByRole('button', { name: /Milo ·/ }).click();
+  assert.equal(page.url(), reviewUrl);
+  await page.goto(f.url + '/settings');
+  await page.getByLabel('伙伴名称', { exact: true }).fill('Milo Lee');
+  await page.getByRole('button', { name: '保存伙伴' }).click();
+  await page.getByText('伙伴已保存，下次拨号时生效。').waitFor();
+  await page.getByRole('button', { name: '学习复盘' }).click();
+  await page.getByLabel('模型名称', { exact: true }).fill('updated-review-model');
+  await page.getByRole('button', { name: '保存服务配置' }).click();
+  await page.getByText('服务配置已保存。').waitFor();
+  await page.getByRole('button', { name: '返回伙伴' }).click();
+  await page.getByRole('button', { name: '拨给 Milo Lee' }).waitFor();
+  await page.goto(reviewUrl);
+  await page
+    .getByTestId('review-line')
+    .filter({ hasText: 'Good luck with the interview!' })
+    .getByText('Milo', { exact: true })
+    .waitFor();
+  await page.goto(f.url);
+  await page.getByRole('button', { name: '拨给 Iris' }).click();
+  await f.inbox.take('response.create');
+  for (const socket of f.handle.wss.clients) socket.terminate();
+  await page.getByText('通话连接已断开，可以重新拨号。').waitFor();
+  await page.goto(f.url);
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw new DOMException('denied', 'NotAllowedError');
+    };
+  });
+  await page.getByRole('button', { name: '拨给 Leo' }).click();
+  await page.getByText(/麦克风权限未开启/).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     'Browser smoke passed: Expo web, 20 ms microphone PCM, playback, barge-in, final transcripts, mute, hangup, two hints, review translation and voice replay.',

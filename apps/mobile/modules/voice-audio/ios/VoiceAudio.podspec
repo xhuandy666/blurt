@@ -1,9 +1,9 @@
 Pod::Spec.new do |s|
-  s.name = 'VoiceProbe'
+  s.name = 'VoiceAudio'
   s.version = '0.1.0'
-  s.summary = 'VoiceMate duplex audio probe'
+  s.summary = 'VoiceMate duplex PCM call audio'
   s.author = 'VoiceMate'
-  s.homepage = 'https://localhost/voicemate'
+  s.homepage = 'https://github.com/xhuandy666/blurt'
   s.source = { :path => '.' }
   s.platform = :ios, '15.1'
   s.source_files = '*.swift'

@@ -8,4 +8,8 @@ dist/
 data/
 apps/mobile/ios/
 apps/mobile/android/
+**/android/build/
+.gradle/
+.cxx/
+*.apk
 .DS_Store

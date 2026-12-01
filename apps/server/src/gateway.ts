@@ -75,6 +75,10 @@ export async function startGateway(options: Options) {
   });
   app.route('/api', api);
   app.use('*', serveStatic({ root: options.webRoot }));
+  const shell = serveStatic({ root: options.webRoot, rewriteRequestPath: () => '/index.html' });
+  app.get('/settings', shell);
+  app.get('/call/:persona', shell);
+  app.get('/review/:session', shell);
   app.get('/', (c) => c.text('请先运行 pnpm build 构建 VoiceMate 客户端。', 503));
   const transport = options.tls ? { createServer: createHttpsServer, serverOptions: options.tls } : {};
   const server = serve({ fetch: app.fetch, hostname: options.host, port: options.port, ...transport });

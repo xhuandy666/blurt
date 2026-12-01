@@ -46,7 +46,9 @@ export function apiRoutes(
     await settings.patch(p.data);
     return c.json(await settings.masked());
   });
-  api.get('/personas', async (c) => c.json(await db.personas()));
+  api.get('/personas', async (c) =>
+    c.json(c.req.query('lastCall') === '1' ? await db.personasWithLastCall() : await db.personas()),
+  );
   api.get('/personas/:id', async (c) => {
     const p = await db.persona(c.req.param('id'));
     return p ? c.json(p) : c.json({ error: '找不到伙伴' }, 404);

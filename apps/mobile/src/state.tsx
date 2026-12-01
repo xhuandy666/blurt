@@ -1,0 +1,241 @@
+import React, { useContext, useEffect, useCallback, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
+import { router } from 'expo-router';
+import type { Persona, ServerEvent, Suggestion } from '@voicemate/shared';
+import { Call, type Phase } from './call';
+import { api, initialConnection, readConnection, saveConnection, type Connection } from './connection';
+export type Line = Extract<ServerEvent, { type: 'transcript' }>;
+export type HistoryEntry = {
+  id: string;
+  persona: string;
+  started: number;
+  ended: number;
+  name?: string;
+  preview?: string;
+};
+type Partner = Persona & { lastCall?: { started: number; preview: string | null } | null };
+type Health = {
+  requiresToken: boolean;
+  available: { native: boolean; cascadeEdge: boolean; cascadeOpenAI: boolean };
+};
+function useAppModel() {
+  const [connection, setConnection] = useState<Connection>(initialConnection);
+  const [loaded, setLoaded] = useState(false),
+    [personas, setPersonas] = useState<Partner[]>([]),
+    [health, setHealth] = useState<Health>();
+  const [history, setHistory] = useState<HistoryEntry[]>([]),
+    [cursor, setCursor] = useState<number | null>(null),
+    [error, setError] = useState('');
+  const [callError, setCallError] = useState('');
+  const [phase, setPhase] = useState<Phase>('idle'),
+    [partner, setPartner] = useState<Persona>(),
+    [mode, setMode] = useState<'native' | 'cascade'>('native');
+  const [lines, setLines] = useState<Line[]>([]),
+    [hints, setHints] = useState<Suggestion[]>([]),
+    [helpBusy, setHelpBusy] = useState(false),
+    [helpError, setHelpError] = useState('');
+  const [muted, setMuted] = useState(false),
+    [started, setStarted] = useState(0),
+    [level, setLevel] = useState(0);
+  const call = useRef<Call | null>(null),
+    session = useRef(''),
+    seq = useRef(0),
+    lastLevel = useRef(0);
+  useEffect(() => {
+    let alive = true;
+    readConnection()
+      .then((c) => {
+        if (alive) setConnection(c);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const refresh = useCallback(async () => {
+    const version = ++seq.current;
+    if (!connection.origin) return;
+    try {
+      const h = await api<Health>(connection, '/health');
+      const [ps, hs] = await Promise.all([
+        api<Partner[]>(connection, '/personas?lastCall=1'),
+        api<{ sessions: HistoryEntry[]; nextCursor: number | null }>(connection, '/sessions'),
+      ]);
+      if (version !== seq.current) return;
+      setHealth(h);
+      setPersonas(ps);
+      setHistory(hs.sessions);
+      setCursor(hs.nextCursor);
+      setError('');
+    } catch (e) {
+      if (version === seq.current) {
+        setHealth(undefined);
+        setPersonas([]);
+        setHistory([]);
+        setError((e as Error).message);
+      }
+    }
+  }, [connection]);
+  useEffect(() => {
+    if (loaded) void refresh();
+    return () => {
+      ++seq.current;
+    };
+  }, [loaded, refresh]);
+  useEffect(() => {
+    const leave = () => call.current?.hangup();
+    if (Platform.OS === 'web') {
+      window.addEventListener('pagehide', leave);
+      return () => {
+        window.removeEventListener('pagehide', leave);
+        leave();
+      };
+    }
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'background') leave();
+    });
+    return () => {
+      sub.remove();
+      leave();
+    };
+  }, []);
+  const canCall = (p: Persona, m: 'native' | 'cascade') =>
+    !!health?.available[m === 'native' ? 'native' : p.tts === 'edge' ? 'cascadeEdge' : 'cascadeOpenAI'];
+  function dial(p: Persona, m = p.mode) {
+    if (call.current) return;
+    if (!canCall(p, m)) {
+      setError(
+        m === 'native'
+          ? '请在「实时语音」中配置模型和密钥。'
+          : p.tts === 'edge'
+            ? '请检查「语音识别」和「对话模型」配置。'
+            : '请检查「语音识别」「对话模型」和「语音合成」配置。',
+      );
+      router.push('/settings');
+      return;
+    }
+    setCallError('');
+    setPartner(p);
+    setMode(m);
+    setLines([]);
+    setHints([]);
+    setHelpError('');
+    setHelpBusy(false);
+    setMuted(false);
+    setLevel(0);
+    setStarted(0);
+    setError('');
+    session.current = '';
+    const current = new Call(
+      {
+        phase(v) {
+          if (call.current !== current) return;
+          setPhase(v);
+          if (v === 'ended') {
+            call.current = null;
+            setLevel(0);
+            const id = session.current;
+            if (id) {
+              router.replace({ pathname: '/review/[sessionId]', params: { sessionId: id } });
+              void refresh();
+            }
+          }
+        },
+        ready(id) {
+          session.current = id;
+          setStarted(Date.now());
+        },
+        error: setCallError,
+        help: (items, busy, err) => {
+          setHints(items);
+          setHelpBusy(busy);
+          setHelpError(err ?? '');
+        },
+        level(n) {
+          if (Date.now() - lastLevel.current > 80) {
+            lastLevel.current = Date.now();
+            setLevel(n);
+          }
+        },
+        transcript(e) {
+          setLines((old) => {
+            const i = old.findIndex((l) => l.messageId === e.messageId);
+            if (i < 0) return [...old, e];
+            const rows = [...old];
+            rows[i] = e;
+            return rows;
+          });
+        },
+      },
+      connection.origin,
+    );
+    call.current = current;
+    // Unlock Web Audio during the user's press, before Router mounts the call screen.
+    void current.dial(connection.token, p.id, m);
+    router.navigate({ pathname: '/call/[personaId]', params: { personaId: p.id } });
+  }
+  async function connect(c: Connection) {
+    await api(c, '/personas');
+    await saveConnection(c);
+    setConnection(c);
+    setError('');
+  }
+  async function moreHistory() {
+    if (!cursor) return;
+    const version = seq.current;
+    const r = await api<{ sessions: HistoryEntry[]; nextCursor: number | null }>(
+      connection,
+      '/sessions?cursor=' + cursor,
+    );
+    if (seq.current === version) {
+      setHistory((old) => [...new Map([...old, ...r.sessions].map((s) => [s.id, s])).values()]);
+      setCursor(r.nextCursor);
+    }
+  }
+  return {
+    callError,
+    lastSession: session.current,
+    connection,
+    connect,
+    loaded,
+    health,
+    personas,
+    refresh,
+    history,
+    cursor,
+    moreHistory,
+    error,
+    setError,
+    phase,
+    partner,
+    mode,
+    lines,
+    hints,
+    helpBusy,
+    helpError,
+    started,
+    level,
+    muted,
+    canCall,
+    dial,
+    hangup: () => call.current?.hangup(),
+    help: () => call.current?.lifeline(),
+    toggleMute: () => {
+      call.current?.mute(!muted);
+      setMuted(!muted);
+    },
+  };
+}
+const Context = React.createContext<ReturnType<typeof useAppModel> | null>(null);
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const model = useAppModel();
+  return <Context.Provider value={model}>{children}</Context.Provider>;
+}
+export function useVoice() {
+  const app = useContext(Context);
+  if (!app) throw Error('VoiceMate provider missing');
+  return app;
+}

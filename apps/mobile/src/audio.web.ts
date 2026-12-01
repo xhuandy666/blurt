@@ -1,7 +1,7 @@
 import { sampleRate } from '@voicemate/shared';
 
 export class CallAudio {
-  readonly ctx = new AudioContext();
+  readonly ctx: AudioContext;
   private stream?: MediaStream;
   private recorder?: AudioWorkletNode;
   private disposed = false;
@@ -18,7 +18,12 @@ export class CallAudio {
     private speech: () => void,
     private finished: (id: string) => void,
     private level: (value: number) => void,
-  ) {}
+    private failure: (message: string) => void,
+  ) {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+      throw Error('请从本机 localhost 或手机信任的 HTTPS 地址打开，以使用麦克风。');
+    this.ctx = new AudioContext();
+  }
 
   async open() {
     const resume = this.ctx.resume(); // Called directly inside the dial gesture.
@@ -29,7 +34,13 @@ export class CallAudio {
         })
         .then((s) => {
           if (this.disposed) s.getTracks().forEach((t) => t.stop());
-          else this.stream = s;
+          else {
+            this.stream = s;
+            for (const track of s.getAudioTracks())
+              track.onended = () => {
+                if (!this.disposed) this.failure('麦克风连接已中断，可重新拨号。');
+              };
+          }
           return s;
         }),
       resume,

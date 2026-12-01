@@ -1,6 +1,6 @@
 # VoiceMate
 
-VoiceMate 是一个纯语音英语陪练项目。Web 通话页支持 OpenAI Realtime 和可配置的级联语音。选好伙伴后拨号，对方主动问候。卡壳时可看两句参考回答，挂断后逐句查译文、听地道表达，也可以再次拨号接着聊。
+VoiceMate 是一个纯语音英语陪练项目。浏览器、Android 和 iOS 客户端共用通话和复盘流程，支持 OpenAI Realtime 和可配置的级联语音。选好伙伴后拨号，对方主动问候。卡壳时可看两句参考回答，挂断后逐句查译文、听地道表达，也可以再次拨号接着聊。
 
 ## 本机拨第一通电话
 
@@ -16,8 +16,8 @@ pnpm start
 1. 在根目录的 `.env` 填入有 Realtime 调用权限和可用额度的 `OPENAI_API_KEY`。密钥仅由服务端读取，已排除在 Git 之外。默认实时模型为 `gpt-realtime-2.1`，音色为 `marin`，输入转写为 `gpt-transcribe`。可在同一文件更换为账户可用的对应模型。[Realtime 会话配置](https://developers.openai.com/api/docs/guides/realtime-conversations) · [转写参数](https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create)
 2. 在浏览器打开本机通话页，允许麦克风，点「拨给 Milo」。保存密钥或更换模型后刷新页面，下次拨号会读取新配置。监听地址、端口和访问口令在启动时读取。[打开本机通话页](http://127.0.0.1:8787)
 3. 听到问候后试说 “I have a 面试 tomorrow.”，等对方回应时插一句 “Actually, it’s on Friday.”。确认能听到新回复、旧声音停止、双方原话出现。再切换字幕、静音和挂断。调试时先戴耳机，再用外放重复一轮。
-   
-## 第二周的使用路径
+
+## 伙伴、通话与复盘
 
 在首页选伙伴和通话模式。Milo 和 Iris 的级联通话默认使用 OpenAI TTS，Leo 默认使用 Edge-TTS。原生实时通话使用伙伴的 OpenAI 音色。「救生圈」提供两条可照念的英语短句和中文提示，换轮后自动收起。
 
@@ -42,7 +42,7 @@ pnpm start
 
 ## iPhone Safari 联调
 
-手机使用能访问这台服务器、且证书受手机信任的 HTTPS 地址。若已有 HTTPS 反向代理，将同一域名的 HTTP 和 WebSocket 都转给服务端，保留原请求的 Host。在服务端设置独立的 `VOICEMATE_ACCESS_TOKEN` 并重启，在手机通话页填入这个访问口令。
+手机使用能访问这台服务器、且证书受手机信任的 HTTPS 地址。若已有 HTTPS 反向代理，将同一域名的 HTTP 和 WebSocket 都转给服务端，保留原请求的 Host。在服务端设置独立的 `VOICEMATE_ACCESS_TOKEN` 并重启，在手机设置页填入这个访问口令。
 
 也可以让服务端直接提供 HTTPS。下列 `.env` 配置适用于已经持有该局域网主机名或 IP 对应证书的情况。证书的名称须与 Safari 打开的地址相符，私钥留在服务器。
 
@@ -67,13 +67,39 @@ pnpm test:browser
 
 协议测试使用本地模拟 Realtime、ASR、LLM 和 TTS 服务，覆盖两种引擎、救生圈、学习结果缓存、同音色回放、任务恢复、记忆隔离和配置鉴权。浏览器测试需要本机 Chrome，使用模拟麦克风完成拨号、插嘴、求助、翻译和朗读。测试使用临时数据库。
 
-iOS 原生开发构建有单独的双工采播测试页。在有完整 Xcode、CocoaPods 和已配对 iPhone 的 Mac 上，从 `apps/mobile` 运行 `pnpm exec expo run:ios --device`。开始采集，播放两秒测试音，在音频播放期间说话、观察电平并点打断。确认播放立即停止且仍有采音，最后结束采集。原生探针在设备内运行，不调用模型。
+可设置 `VOICEMATE_SMOKE_SECONDS=300 pnpm test:browser`，使用模拟麦克风保持五分钟通话并检查持续有 PCM 帧到达。Chrome 脚本还检查三档字幕、拒绝麦克风、意外断线、跨页面刷新、历史伙伴名称快照和设置保存。
+
+## Android 与 iOS 原生客户端
+
+原生 App 首次打开时进入「设置」，填写自托管网关的 HTTPS 根地址和访问口令，再返回首页拨号。外部模型密钥可在「模型服务」配置，由网关保存。Web 直接使用当前站点。Android 和 iOS 将网关连接凭据保存在系统安全存储。
+
+### Android 调试安装
+
+使用 JDK 17、Android SDK 36、NDK 27.1.12297006 和 CMake 3.22.1。设置 `JAVA_HOME` 和 `ANDROID_HOME` 后，在仓库根目录运行下列命令。生成的 arm64 APK 内嵌 JS，可独立打开，使用模板调试签名供本地联调。
+
+```sh
+cd apps/mobile
+pnpm exec expo prebuild --platform android --no-install
+cd android
+./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+USB 调试时可运行 `adb reverse tcp:8787 tcp:8787`，在 App 设置填写 `http://127.0.0.1:8787` 连接本机网关。无线连接使用手机信任证书的 HTTPS 地址。
+
+### iPhone 自签安装
+
+在安装完整 Xcode 和 CocoaPods 的 Mac 上配对 iPhone，启用开发者模式。在 `apps/mobile` 执行 `pnpm exec expo prebuild --platform ios`，打开生成的 `ios/VoiceMate.xcworkspace`，为 VoiceMate target 选择自己的签名团队。选择设备并用 Xcode 运行，或执行 `pnpm exec expo run:ios --device --configuration Release`。开发者账户如要求唯一的 Bundle ID，可在本地配置后重新生成工程。手机端填入与 Safari 相同的 HTTPS 网关。
+
+### 五分钟真机验收
+
+Android APK、iPhone 主屏幕 PWA、iOS 自签 App 分别操作一次，记录设备型号、系统、网络和外放或耳机。先拒绝麦克风，检查提示并重新授权。接通后交替说英语和夹中文的句子，切换三档字幕、静音和救生圈。外放时插嘴，确认旧音频停播，静音时仍能听见伙伴。连续通话满五分钟后挂断，从历史重开并展开双方译文、播放表达卡。另拨一通断开网络，检查提示、恢复连接并重拨。记录实际时长、回声、打断是否误触和重拨结果。
 
 ## 工程入口
 
 | 位置 | 功能 |
 | --- | --- |
-| `apps/mobile` | Expo Web 通话界面、麦克风 AudioWorklet、24 kHz PCM 播放队列、iOS 原生双工验证模块 |
+| `apps/mobile` | 四个 Expo Router 页面、Web AudioWorklet、Android AudioRecord/AudioTrack、iOS AVAudioEngine 和 24 kHz 双工 PCM 通话 |
 | `apps/server` | Hono HTTP/WS、访问口令、连接与挂断收尾、PWA 静态资源 |
 | `packages/voice-engine` | Realtime 适配器、句末识别、LLM 流式意群切分、OpenAI / Edge 合成、播放打断 |
 | `packages/shared`、`packages/persona`、`packages/db` | 共享事件与验证、室友人设、SQLite 和 Drizzle |

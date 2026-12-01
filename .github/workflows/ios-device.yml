@@ -1,0 +1,47 @@
+name: Build iOS device IPA
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      COCOAPODS_DISABLE_STATS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked dependencies
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+      - name: Generate native project
+        working-directory: apps/mobile
+        run: |
+          pnpm exec expo prebuild --platform ios --no-install
+          cd ios
+          pod install
+      - name: Build unsigned device app
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild -quiet -workspace VoiceMate.xcworkspace -scheme VoiceMate \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/VoiceMateBuild" \
+            CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/VoiceMateBuild/Build/Products/Release-iphoneos/VoiceMate.app"
+          test -s "$app/main.jsbundle"
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          ditto "$app" "$RUNNER_TEMP/package/Payload/VoiceMate.app"
+          cd "$RUNNER_TEMP/package"
+          ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/VoiceMate-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceMate-unsigned-device
+          path: VoiceMate-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

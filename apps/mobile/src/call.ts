@@ -1,5 +1,5 @@
 import { audioConfig, type ClientEvent, type ServerEvent, type Suggestion } from '@voicemate/shared';
-import { CallAudio } from './audio.web';
+import { CallAudio } from './audio';
 
 export type Phase = 'idle' | 'connecting' | 'thinking' | 'speaking' | 'listening' | 'ended';
 type Hooks = {
@@ -27,11 +27,13 @@ export class Call {
   private measuredReply?: string;
   private endpointAt?: number;
   private lastVoiceAt?: number;
-  constructor(private hooks: Hooks) {}
+  private sequence = 0;
+  constructor(
+    private hooks: Hooks,
+    private origin: string,
+  ) {}
   async dial(token: string, personaId = 'milo', mode: 'native' | 'cascade' = 'native') {
     try {
-      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
-        throw Error('麦克风需要安全连接。请使用本机 localhost 或手机信任的 HTTPS 地址。');
       this.hooks.phase('connecting');
       this.audio = new CallAudio(
         (chunk) => {
@@ -53,12 +55,11 @@ export class Call {
           if (n >= 0.035) this.lastVoiceAt = performance.now();
           this.hooks.level(n);
         },
+        (message) => this.fail(message),
       );
       await this.audio.open();
       if (this.ended) return;
-      const ws = (this.ws = new WebSocket(
-        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/call',
-      ));
+      const ws = (this.ws = new WebSocket(this.origin.replace(/^http/, 'ws') + '/api/call'));
       this.deadline = setTimeout(() => this.fail('连接超时，请检查服务是否在线。'), 20000);
       ws.onopen = () => this.send({ type: 'session.start', personaId, mode, token, audioConfig });
       ws.onmessage = ({ data }) => {
@@ -172,12 +173,12 @@ export class Call {
   }
   lifeline() {
     if (!this.ready || this.ended || this.request) return;
-    this.request = crypto.randomUUID();
+    this.request = 'event-' + ++this.sequence;
     this.hooks.help([], true);
     this.send({ type: 'lifeline.request', requestId: this.request, turnId: this.turn });
   }
   mute(v: boolean) {
-    if (v && this.cascade) this.send({ type: 'audio.commit', turnId: crypto.randomUUID() });
+    if (v && this.cascade) this.send({ type: 'audio.commit', turnId: 'event-' + ++this.sequence });
     this.audio?.mute(v);
   }
   hangup() {
