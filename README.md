@@ -1,6 +1,6 @@
 # VoiceMate
 
-[English](README.en.md) · [产品设计](docs/产品设计-v0.1.md) · [Realtime 开发路线与验收标准](docs/MVP-v0.1-开发文档.md)
+[English](README.en.md) · [v1.0 整体产品设计](docs/产品设计-v1.0.md) · [Realtime 开发路线与验收标准](docs/MVP-v0.1-开发文档.md)
 
 VoiceMate 是一个纯语音英语陪练项目。浏览器、Android 和 iOS 客户端共用通话和复盘流程，三位预置伙伴默认都使用 OpenAI Realtime。选好伙伴后拨号，对方主动问候。卡壳时可看两句参考回答，挂断后逐句查译文、听地道表达，也可以再次拨号接着聊。
 
