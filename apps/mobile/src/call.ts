@@ -8,7 +8,9 @@ type Hooks = {
   error(s: string): void;
   level(n: number): void;
   ready(session: string): void;
-  help(items: Suggestion[], loading: boolean, error?: string): void;
+  hangingUp(): void;
+  heardReply(id: string): void;
+  help(items: Suggestion[], loading: boolean, error?: string, requestId?: string): void;
 };
 export class Call {
   private ws?: WebSocket;
@@ -18,6 +20,8 @@ export class Call {
   private turn = 'opening';
   private seen = new Set<string>();
   private request?: string;
+  private hintReceipts = false;
+  private offered?: { id: string; turn: string; items: Suggestion[]; shown: boolean };
   private cascade = false;
   private ended = false;
   private released = false;
@@ -26,6 +30,7 @@ export class Call {
   private deadline?: ReturnType<typeof setTimeout>;
   private started = performance.now();
   private measuredReply?: string;
+  private firstPacketAt = 0;
   private endpointAt?: number;
   private lastVoiceAt?: number;
   private sequence = 0;
@@ -49,6 +54,7 @@ export class Call {
         (id) => {
           if (id !== this.activeReply) return;
           this.send({ type: 'playback.finished', messageId: id });
+          if (id === this.measuredReply) this.hooks.heardReply(id);
           this.activeReply = undefined;
           this.hooks.phase('listening');
         },
@@ -57,6 +63,13 @@ export class Call {
           this.hooks.level(n);
         },
         (message) => this.fail(message),
+        (id, at) => {
+          if (id !== this.measuredReply) return;
+          console.info('VoiceMate timing', {
+            stage: 'playout_estimate',
+            packetToPlayoutMs: Math.round(at - this.firstPacketAt),
+          });
+        },
       );
       await this.audio.open();
       this.audioOpened = true;
@@ -102,6 +115,7 @@ export class Call {
         this.seen.add(e.messageId);
         this.turn = e.messageId;
         this.request = undefined;
+        this.offered = undefined;
         this.hooks.help([], false);
       }
       this.hooks.transcript(e);
@@ -118,6 +132,7 @@ export class Call {
         this.ready = true;
         clearTimeout(this.deadline);
         this.cascade = e.providerMode === 'cascade';
+        this.hintReceipts = !!e.hintReceipts;
         this.hooks.ready(e.sessionId);
         this.hooks.phase('listening');
         console.info('VoiceMate timing', {
@@ -129,16 +144,26 @@ export class Call {
       case 'lifeline.suggestions':
         if (e.requestId === this.request && e.turnId === this.turn) {
           this.request = undefined;
+          if (e.type === 'lifeline.suggestions')
+            this.offered = { id: e.requestId, turn: e.turnId, items: e.suggestions, shown: false };
           this.hooks.help(
             e.type === 'lifeline.suggestions' ? e.suggestions : [],
             false,
             e.type === 'lifeline.error' ? e.message : undefined,
+            e.requestId,
           );
         }
         break;
       case 'state.changed':
         if (e.messageId) this.activeReply = e.messageId;
-        if (e.state === 'thinking' && !e.messageId) this.endpointAt = performance.now();
+        if (e.state === 'thinking' && !e.messageId) {
+          this.endpointAt = performance.now();
+          if (this.lastVoiceAt)
+            console.info('VoiceMate timing', {
+              stage: 'endpoint',
+              lastLoudFrameToEndpointMs: Math.round(this.endpointAt - this.lastVoiceAt),
+            });
+        }
         this.hooks.phase(e.state);
         break;
       case 'audio.chunk':
@@ -147,6 +172,7 @@ export class Call {
         if (this.measuredReply !== e.messageId) {
           this.measuredReply = e.messageId;
           const now = performance.now();
+          this.firstPacketAt = now;
           console.info('VoiceMate timing', {
             stage: 'first_audio',
             callMs: Math.round(now - this.started),
@@ -175,6 +201,10 @@ export class Call {
   }
   lifeline() {
     if (!this.ready || this.ended || this.request) return;
+    if (this.offered) {
+      this.hooks.help(this.offered.items, false, undefined, this.offered.id);
+      return;
+    }
     this.request = 'event-' + ++this.sequence;
     this.hooks.help([], true);
     this.send({ type: 'lifeline.request', requestId: this.request, turnId: this.turn });
@@ -183,12 +213,39 @@ export class Call {
     if (v && this.cascade) this.send({ type: 'audio.commit', turnId: 'event-' + ++this.sequence });
     this.audio?.mute(v);
   }
+  hintsShown(id: string) {
+    const offered = this.offered;
+    if (
+      !this.hintReceipts ||
+      this.ended ||
+      !offered ||
+      offered.shown ||
+      offered.id !== id ||
+      offered.turn !== this.turn
+    )
+      return;
+    offered.shown = true;
+    this.send({ type: 'lifeline.shown', requestId: id, turnId: this.turn });
+  }
+  dismissHints() {
+    if (this.request && this.hintReceipts)
+      this.send({ type: 'lifeline.dismiss', requestId: this.request, turnId: this.turn });
+    this.request = undefined;
+    this.hooks.help([], false);
+  }
+  outputRoute() {
+    return this.audio?.outputRoute() ?? 'system';
+  }
+  async toggleRoute() {
+    await this.audio?.toggleRoute();
+  }
   hangup(reason = 'hangup') {
     if (this.ended) return;
     console.info('VoiceMate lifecycle', { stage: reason, ready: this.ready });
     this.interrupt();
     this.ended = true;
     this.audio?.close();
+    if (reason === 'hangup') this.hooks.hangingUp();
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.send({ type: 'session.end' });
       clearTimeout(this.deadline);

@@ -26,20 +26,24 @@ class VoiceAudioModule : Module() {
   private var oldMode = AudioManager.MODE_NORMAL
   private var oldSpeaker = false
   private var routed = false
+  private var deviceCallback: AudioDeviceCallback? = null
   private var echo: AcousticEchoCanceler? = null
   private var noise: NoiseSuppressor? = null
   private val pending = ArrayDeque<ByteBuffer>()
   private var reply = ""
   private var written = 0L
   private var draining = false
+  private var reportedPlayback = false
   private var muted = false
   private val pump = Executors.newSingleThreadScheduledExecutor()
   private var ticker: java.util.concurrent.ScheduledFuture<*>? = null
 
   override fun definition() = ModuleDefinition {
     Name("VoiceAudio")
-    Events("frame", "finished", "audioError")
+    Events("frame", "finished", "playbackStart", "audioError")
     Function("start") { synchronized(lock) { startAudio() } }
+    Function("route") { synchronized(lock) { outputRoute() } }
+    Function("toggleRoute") { synchronized(lock) { toggleRoute() } }
     Function("mute") { on: Boolean -> synchronized(lock) { muted = on } }
     Function("enqueue") { id: String, data: String ->
       synchronized(lock) {
@@ -62,6 +66,35 @@ class VoiceAudioModule : Module() {
       synchronized(lock) { stopAudio() }
       pump.shutdownNow()
     }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun outputRoute(): String {
+    val am = manager ?: return "system"
+    val type = if (Build.VERSION.SDK_INT >= 31) am.communicationDevice?.type else track?.routedDevice?.type
+    return when (type) {
+      AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> if (am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+        it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }) "speaker" else "system"
+      AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "receiver"
+      AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+      AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+      AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET -> "headset"
+      else -> "system"
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun toggleRoute() {
+    val am = manager ?: return
+    val route = outputRoute()
+    if (route != "receiver" && route != "speaker") return
+    val speaker = route == "receiver"
+    if (Build.VERSION.SDK_INT >= 31) {
+      val type = if (speaker) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+      val device = am.availableCommunicationDevices.firstOrNull { it.type == type }
+      check(device != null && am.setCommunicationDevice(device)) { "暂时无法切换输出" }
+      routed = true
+    } else am.isSpeakerphoneOn = speaker
   }
 
   @Suppress("MissingPermission", "DEPRECATION")
@@ -93,6 +126,23 @@ class VoiceAudioModule : Module() {
             ?.let { routed = am.setCommunicationDevice(it) }
         } else am.isSpeakerphoneOn = true
       }
+      val devices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+          if (added.none { it.isSink && it.type in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET) }) return
+          synchronized(lock) {
+            if (deviceCallback !== this) return
+            if (Build.VERSION.SDK_INT >= 31 && routed) {
+              am.clearCommunicationDevice()
+              routed = false
+            } else if (Build.VERSION.SDK_INT < 31) am.isSpeakerphoneOn = false
+          }
+        }
+      }
+      am.registerAudioDeviceCallback(devices, null)
+      deviceCallback = devices
       val rate =
         listOf(RATE, 48000).firstOrNull {
           AudioRecord.getMinBufferSize(
@@ -222,7 +272,12 @@ class VoiceAudioModule : Module() {
       written += n / 2
       if (!b.hasRemaining()) pending.removeFirst()
     }
-    if (draining && pending.isEmpty() && heard() >= written) {
+    val played = minOf(written, heard())
+    if (!reportedPlayback && played > 0) {
+      reportedPlayback = true
+      sendEvent("playbackStart", mapOf("id" to reply, "elapsedMs" to played * 1000.0 / RATE))
+    }
+    if (draining && pending.isEmpty() && played >= written) {
       val id = reply
       clearQueue()
       sendEvent("finished", mapOf("id" to id))
@@ -238,6 +293,7 @@ class VoiceAudioModule : Module() {
       it.flush()
     }
     written = 0
+    reportedPlayback = false
     reply = ""
     draining = false
     pending.clear()
@@ -260,6 +316,8 @@ class VoiceAudioModule : Module() {
     track?.release()
     track = null
     manager?.let {
+      deviceCallback?.let { callback -> it.unregisterAudioDeviceCallback(callback) }
+      deviceCallback = null
       if (routed && Build.VERSION.SDK_INT >= 31) it.clearCommunicationDevice()
       else if (Build.VERSION.SDK_INT < 31) it.isSpeakerphoneOn = oldSpeaker
       it.mode = oldMode

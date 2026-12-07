@@ -11,6 +11,8 @@ import {
   type Persona,
   type Services,
   type CallSnapshot,
+  realtimePacing,
+  type Suggestion,
 } from '@voicemate/shared';
 import {
   OpenAIRealtime,
@@ -19,7 +21,7 @@ import {
   type Hooks,
   type RealtimeConfig,
 } from '@voicemate/voice-engine';
-import { defaultPersonas, callInstructions } from '@voicemate/persona';
+import { defaultPersonas, callInstructions, openingInstructions, promptVersion } from '@voicemate/persona';
 import { settingsStore, defaultServices, serviceAvailable } from './settings.ts';
 import { learningService } from './learning.ts';
 import { apiRoutes } from './routes.ts';
@@ -59,10 +61,20 @@ export async function startGateway(options: Options) {
     options.services ?? (() => defaultServices(options.config())),
   );
   const learn = learningService(db, settings);
-  const calls = new Map<string, () => Promise<void>>();
-  const { api, valid } = apiRoutes(db, settings, learn, authorized, async (id) => {
-    await calls.get(id)?.();
-  });
+  const calls = new Map<
+    string,
+    { end(): Promise<void>; flushPeek(message: string): Promise<void> | undefined }
+  >();
+  const { api, valid } = apiRoutes(
+    db,
+    settings,
+    learn,
+    authorized,
+    async (id) => {
+      await calls.get(id)?.end();
+    },
+    (id, message) => calls.get(id)?.flushPeek(message),
+  );
   app.get('/api/health', async (c) => {
     const services = await settings.get();
     const native = Boolean(services.native.apiKey),
@@ -80,7 +92,7 @@ export async function startGateway(options: Options) {
   app.get('/contacts/:persona', shell);
   app.get('/call/:persona', shell);
   app.get('/review/:session', shell);
-  app.get('/', (c) => c.text('请先运行 pnpm build 构建 VoiceMate 客户端。', 503));
+  app.get('/', (c) => c.text('请先运行 pnpm build 构建 Blurt 客户端。', 503));
   const transport = options.tls ? { createServer: createHttpsServer, serverOptions: options.tls } : {};
   const server = serve({ fetch: app.fetch, hostname: options.host, port: options.port, ...transport });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32768, perMessageDeflate: false });
@@ -132,10 +144,18 @@ export async function startGateway(options: Options) {
     const finished = new Promise<void>((resolve) => {
       resolveEnd = resolve;
     });
-    const lines = new Map<string, { role: string; content: string }>();
-    let turn = 'opening',
-      helpDelivered = false;
+    const lines = new Map<string, { role: string; content: string; final: boolean }>();
+    let turn = 'opening';
+    let offer:
+      | { request: string; turn: string; options: Suggestion[]; shown: boolean; user?: string }
+      | undefined;
+    let readyAt = 0,
+      endedAt = 0,
+      heard = false;
+    const sentAudio = new Set<string>();
+    let lastPlayed = '';
     let hintRequest: AbortController | undefined;
+    let requestingId = '';
     let writes = Promise.resolve();
     const ordinals = new Map<string, number>();
     const pendingUsers = new Set<string>();
@@ -165,10 +185,23 @@ export async function startGateway(options: Options) {
       hintRequest?.abort();
       provider?.disconnect();
       await starting;
+      for (const [messageId, line] of lines) {
+        if (!line.final && line.content)
+          enqueue(() =>
+            db.save({
+              session: id,
+              id: messageId,
+              ordinal: ordinals.get(messageId)!,
+              role: line.role,
+              content: line.content,
+              status: 'incomplete',
+            }),
+          );
+      }
       await writes;
       if (started) {
         try {
-          await db.end(id, reason);
+          await db.end(id, reason, heard && readyAt > 0 && (endedAt || performance.now()) - readyAt >= 3000);
           learn.wake();
         } catch {
           dbError = true;
@@ -183,6 +216,7 @@ export async function startGateway(options: Options) {
     function end(why: string) {
       if (closed || ending) return;
       ending = true;
+      endedAt = performance.now();
       reason = why;
       provider?.commitAudio?.('hangup-' + id);
       // A final ASR event can trail the last audio frame even after a local hangup.
@@ -197,18 +231,23 @@ export async function startGateway(options: Options) {
     }
     function event(e: ServerEvent) {
       if (closed) return;
+      if (e.type === 'audio.chunk') sentAudio.add(e.messageId);
       if (e.type === 'transcript') {
         if (ending && (!pendingUsers.has(e.messageId) || e.role !== 'user')) return;
         const first = !ordinals.has(e.messageId);
-        const usedHelp = first && e.role === 'user' && helpDelivered;
+        let attach: string | undefined;
         if (first) {
+          if (offer && !offer.user && e.role === 'user') {
+            offer.user = e.messageId;
+            if (offer.shown) attach = offer.request;
+          } else offer = undefined;
           ordinals.set(e.messageId, ordinals.size);
           turn = e.messageId;
           hintRequest?.abort();
-          helpDelivered = false;
         }
-        if (e.final && !e.interrupted && e.text) lines.set(e.messageId, { role: e.role, content: e.text });
-        if (e.interrupted) lines.delete(e.messageId);
+        const content =
+          e.text || (e.interrupted && e.role === 'user' ? (lines.get(e.messageId)?.content ?? '') : '');
+        lines.set(e.messageId, { role: e.role, content, final: e.final && !e.interrupted });
         if (e.role === 'user') {
           if (e.final) pendingUsers.delete(e.messageId);
           else pendingUsers.add(e.messageId);
@@ -221,11 +260,11 @@ export async function startGateway(options: Options) {
               id: e.messageId,
               ordinal,
               role: e.role,
-              content: e.text,
+              content,
               status: e.interrupted ? 'incomplete' : e.final ? 'final' : 'incomplete',
             }),
           );
-          if (usedHelp) enqueue(() => db.markHelp(id, e.messageId));
+          if (attach) enqueue(() => db.attachHints(id, attach!, e.messageId));
         }
       }
       if (!ending || e.type === 'transcript') send(e);
@@ -255,7 +294,11 @@ export async function startGateway(options: Options) {
           }
           active = ws;
           starting = (async () => {
-            const [profile, services] = await Promise.all([db.profile(e.personaId), settings.get()]);
+            const [profile, services, experienced] = await Promise.all([
+              db.profile(e.personaId),
+              settings.get(),
+              db.hasEffectiveCall(),
+            ]);
             if (ending) return;
             if (!profile) {
               fail('找不到这个伙伴。');
@@ -285,27 +328,55 @@ export async function startGateway(options: Options) {
               model: services.tts.model,
               baseUrl: services.tts.baseUrl,
             };
-            const snapshot: CallSnapshot = { persona: p, mode, speech };
+            const pace = p.pace ?? 'relaxed';
+            const firstMilo = !experienced && p.id === 'milo';
+            const snapshot: CallSnapshot = {
+              persona: { ...p, pace },
+              mode,
+              speech,
+              promptVersion,
+              ...(mode === 'native'
+                ? {
+                    realtime: {
+                      pace,
+                      vad: realtimePacing[pace],
+                      opening: firstMilo ? 'first_milo' : 'familiar',
+                    },
+                  }
+                : {}),
+            };
             const model = services[mode === 'native' ? 'native' : 'chat'].model;
-            const instructions = callInstructions(p, profile.memory.notes);
+            const instructions = callInstructions(p, profile.memory.notes, pace);
             await db.start(id, p.id, model, speech.voice, snapshot);
             started = true;
             if (ending) return;
-            calls.set(id, () => {
-              end('hangup');
-              return finished;
+            calls.set(id, {
+              end() {
+                end('hangup');
+                return finished;
+              },
+              flushPeek: (message) => (!ending && message === lastPlayed ? writes : undefined),
             });
             const hooks: Hooks = {
               ready() {
                 if (ending) return;
                 ready = true;
+                readyAt = performance.now();
                 clearTimeout(timer);
-                send({ type: 'session.ready', sessionId: id, providerMode: mode, audioConfig });
+                send({
+                  type: 'session.ready',
+                  sessionId: id,
+                  providerMode: mode,
+                  audioConfig,
+                  hintReceipts: true,
+                });
                 console.info('Voice ready', {
                   session: id,
                   mode,
                   model,
                   voice: speech.voice,
+                  pace: snapshot.realtime?.pace,
+                  promptVersion,
                   connectMs: Math.round(performance.now() - startedAt),
                 });
               },
@@ -322,6 +393,8 @@ export async function startGateway(options: Options) {
                       apiKey: services.native.apiKey,
                       voice: speech.voice,
                       instructions,
+                      opening: openingInstructions(firstMilo),
+                      pace,
                     },
                     hooks,
                     options.upstream ??
@@ -333,6 +406,18 @@ export async function startGateway(options: Options) {
         }
         if (!ready || !provider) {
           fail('通话尚未就绪。');
+          return;
+        }
+        if (e.type === 'lifeline.shown') {
+          const shown = offer;
+          if (!shown || shown.shown || shown.request !== e.requestId || shown.turn !== e.turnId) return;
+          shown.shown = true;
+          enqueue(() => db.showHints(id, shown.request, shown.turn, shown.options));
+          if (shown.user) enqueue(() => db.attachHints(id, shown.request, shown.user!));
+          return;
+        }
+        if (e.type === 'lifeline.dismiss') {
+          if (e.turnId === turn && e.requestId === requestingId) hintRequest?.abort();
           return;
         }
         if (e.type === 'lifeline.request') {
@@ -347,12 +432,31 @@ export async function startGateway(options: Options) {
           }
           if (hintRequest && !hintRequest.signal.aborted) return;
           const request = (hintRequest = new AbortController());
-          const ctx = [...ordinals.keys()].flatMap((k) => (lines.has(k) ? [lines.get(k)!] : [])).slice(-4);
+          requestingId = e.requestId;
+          const history: { role: string; content: string }[][] = [];
+          for (const line of lines.values()) {
+            if (!line.final || !line.content) continue;
+            if (line.role === 'user' || !history.length) history.push([]);
+            history.at(-1)!.push({ role: line.role, content: line.content });
+          }
+          const partialId = [...pendingUsers].at(-1);
+          const partial = partialId ? (lines.get(partialId)?.content ?? '') : '';
           void learn
-            .hints(persona.name + ' / ' + persona.relationship, ctx, request.signal)
+            .hints(
+              persona.name + ' / ' + persona.relationship,
+              history.slice(-6),
+              partial,
+              AbortSignal.any([request.signal, AbortSignal.timeout(6000)]),
+            )
             .then((suggestions) => {
               if (ending || request.signal.aborted || turn !== e.turnId) return;
-              helpDelivered = true;
+              offer = {
+                request: e.requestId,
+                turn,
+                options: suggestions,
+                shown: false,
+                user: pendingUsers.has(turn) ? turn : undefined,
+              };
               send({ type: 'lifeline.suggestions', requestId: e.requestId, turnId: e.turnId, suggestions });
             })
             .catch(() => {
@@ -361,7 +465,7 @@ export async function startGateway(options: Options) {
                   type: 'lifeline.error',
                   requestId: e.requestId,
                   turnId: e.turnId,
-                  message: '暂时无法生成提示，可重试。',
+                  message: '暂时没想出参考句，直接夹中文说也可以。',
                 });
             })
             .finally(() => {
@@ -379,8 +483,16 @@ export async function startGateway(options: Options) {
             return;
           }
           provider.pushAudio(e.chunk);
-        } else if (e.type === 'control.interrupt') provider.interrupt(e.messageId, e.playedMs);
-        else if (e.type === 'playback.finished') provider.playbackFinished(e.messageId);
+        } else if (e.type === 'control.interrupt') {
+          if (sentAudio.has(e.messageId) && e.playedMs > 0) heard = true;
+          provider.interrupt(e.messageId, e.playedMs);
+        } else if (e.type === 'playback.finished') {
+          if (sentAudio.has(e.messageId)) {
+            heard = true;
+            lastPlayed = e.messageId;
+          }
+          provider.playbackFinished(e.messageId);
+        }
       } catch {
         fail('通话消息处理失败。');
       }

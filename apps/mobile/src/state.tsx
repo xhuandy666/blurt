@@ -35,6 +35,8 @@ function useAppModel() {
   const [lines, setLines] = useState<Line[]>([]),
     [hints, setHints] = useState<Suggestion[]>([]),
     [helpBusy, setHelpBusy] = useState(false),
+    [heardReply, setHeardReply] = useState(''),
+    [hintId, setHintId] = useState(''),
     [helpError, setHelpError] = useState('');
   const [muted, setMuted] = useState(false),
     [started, setStarted] = useState(0),
@@ -114,7 +116,7 @@ function useAppModel() {
     !!health?.available[m === 'native' ? 'native' : p.tts === 'edge' ? 'cascadeEdge' : 'cascadeOpenAI'];
   function dial(p: Persona, m = p.mode) {
     if (call.current) return;
-    if (!canCall(p, m)) {
+    if (health && !canCall(p, m)) {
       setError(
         m === 'native'
           ? '请在「实时语音」中配置模型和密钥。'
@@ -130,6 +132,8 @@ function useAppModel() {
     setMode(m);
     setLines([]);
     setHints([]);
+    setHeardReply('');
+    setHintId('');
     setHelpError('');
     setHelpBusy(false);
     setMuted(false);
@@ -137,6 +141,13 @@ function useAppModel() {
     setStarted(0);
     setError('');
     session.current = '';
+    let failed = false,
+      reviewOpened = false;
+    function openReview() {
+      if (!session.current || reviewOpened) return;
+      reviewOpened = true;
+      router.replace({ pathname: '/review/[sessionId]', params: { sessionId: session.current } });
+    }
     const current = new Call(
       {
         phase(v) {
@@ -147,7 +158,7 @@ function useAppModel() {
             setLevel(0);
             const id = session.current;
             if (id) {
-              router.replace({ pathname: '/review/[sessionId]', params: { sessionId: id } });
+              if (!failed) openReview();
               void refresh();
             }
           }
@@ -156,8 +167,18 @@ function useAppModel() {
           session.current = id;
           setStarted(Date.now());
         },
-        error: setCallError,
-        help: (items, busy, err) => {
+        hangingUp: openReview,
+        heardReply: setHeardReply,
+        error(message) {
+          failed = true;
+          setCallError(
+            /Realtime|OpenAI|ASR|TTS|级联/i.test(message)
+              ? '语音服务暂时无法接通。可以重新拨号，或到连接设置检查服务。'
+              : message,
+          );
+        },
+        help: (items, busy, err, id) => {
+          setHintId(id ?? '');
           setHints(items);
           setHelpBusy(busy);
           setHelpError(err ?? '');
@@ -223,6 +244,8 @@ function useAppModel() {
     mode,
     lines,
     hints,
+    heardReply,
+    hintId,
     helpBusy,
     helpError,
     started,
@@ -232,6 +255,10 @@ function useAppModel() {
     dial,
     hangup: () => call.current?.hangup(),
     help: () => call.current?.lifeline(),
+    acknowledgeHints: (id: string) => call.current?.hintsShown(id),
+    dismissHints: () => call.current?.dismissHints(),
+    outputRoute: () => call.current?.outputRoute() ?? 'system',
+    toggleRoute: () => call.current?.toggleRoute(),
     toggleMute: () => {
       call.current?.mute(!muted);
       setMuted(!muted);

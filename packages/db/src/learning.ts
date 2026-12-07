@@ -7,6 +7,7 @@ import type {
   ReviewData,
   ContactEdit,
   ContactProfile,
+  Suggestion,
 } from '@voicemate/shared';
 
 export const learningTables = `
@@ -25,8 +26,16 @@ CREATE TABLE IF NOT EXISTS cards(session TEXT NOT NULL, message TEXT NOT NULL, e
  FOREIGN KEY(session,message) REFERENCES messages(session,id));
 CREATE TABLE IF NOT EXISTS translations(session TEXT NOT NULL,message TEXT NOT NULL,source TEXT NOT NULL,
  translation TEXT NOT NULL, PRIMARY KEY(session,message,source),FOREIGN KEY(session,message) REFERENCES messages(session,id));
+CREATE TABLE IF NOT EXISTS peek_translations(session TEXT NOT NULL,message TEXT NOT NULL,source TEXT NOT NULL,
+ translation TEXT NOT NULL, PRIMARY KEY(session,message,source),FOREIGN KEY(session,message) REFERENCES messages(session,id));
 CREATE TABLE IF NOT EXISTS lifeline_uses(session TEXT NOT NULL,message TEXT NOT NULL,PRIMARY KEY(session,message),
  FOREIGN KEY(session,message) REFERENCES messages(session,id));
+CREATE TABLE IF NOT EXISTS hint_displays(session TEXT NOT NULL REFERENCES sessions(id),request TEXT NOT NULL,
+ turn TEXT NOT NULL,options TEXT NOT NULL,message TEXT,PRIMARY KEY(session,request));
+CREATE TABLE IF NOT EXISTS call_outcomes(session TEXT PRIMARY KEY REFERENCES sessions(id),effective INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS call_echoes(session TEXT PRIMARY KEY REFERENCES sessions(id),echo TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS card_details(session TEXT NOT NULL,message TEXT NOT NULL,details TEXT NOT NULL,
+ PRIMARY KEY(session,message),FOREIGN KEY(session,message) REFERENCES cards(session,message));
 CREATE INDEX IF NOT EXISTS persona_history ON sessions(persona,started DESC);
 UPDATE jobs SET state='pending',token=NULL WHERE state='running';
 `;
@@ -55,7 +64,9 @@ export function learningStore(client: Client) {
         ORDER BY started DESC,rowid DESC LIMIT 1`,
         `SELECT content FROM messages WHERE session=(SELECT id FROM sessions WHERE persona=?1
         AND ended IS NOT NULL AND rowid>${cutoff} ORDER BY started DESC,rowid DESC LIMIT 1)
-        AND role='user' AND status='final' AND length(trim(content))>0 ORDER BY ordinal DESC LIMIT 3`,
+        AND role='user' AND status='final' AND length(trim(content))>0
+        AND NOT EXISTS(SELECT 1 FROM lifeline_uses h WHERE h.session=messages.session AND h.message=messages.id)
+        ORDER BY ordinal DESC LIMIT 3`,
       ].map((sql) => ({ sql, args: [id] })),
       'read',
     );
@@ -146,8 +157,7 @@ export function learningStore(client: Client) {
       const row = (await run('SELECT body FROM personas WHERE id=? AND archived=0', id)).rows[0];
       return row ? (JSON.parse(String(row.body)) as Persona) : undefined;
     },
-    createPersona: (p: Persona) =>
-      run('INSERT INTO personas(id,body) VALUES(?,?)', p.id, JSON.stringify(p)),
+    createPersona: (p: Persona) => run('INSERT INTO personas(id,body) VALUES(?,?)', p.id, JSON.stringify(p)),
     patchPersona: async (id: string, patch: object) => {
       const row = (
         await run(
@@ -175,8 +185,50 @@ export function learningStore(client: Client) {
         })),
         'write',
       ),
-    markHelp: (id: string, message: string) =>
-      run('INSERT OR IGNORE INTO lifeline_uses VALUES(?,?)', id, message),
+    hasEffectiveCall: async () =>
+      Boolean(
+        (
+          await run(`SELECT 1 FROM sessions s
+      LEFT JOIN call_outcomes o ON o.session=s.id LEFT JOIN snapshots x ON x.session=s.id
+      WHERE o.effective=1 OR (o.session IS NULL AND json_extract(x.value,'$.promptVersion') IS NULL
+        AND s.ended-s.started >= 3000
+        AND EXISTS(SELECT 1 FROM messages m WHERE m.session=s.id AND m.role='assistant' AND m.status='final' AND length(trim(m.content))>0)
+        AND EXISTS(SELECT 1 FROM messages m WHERE m.session=s.id AND m.role='user' AND m.status='final' AND length(trim(m.content))>0))
+      LIMIT 1`)
+        ).rows.length,
+      ),
+    showHints: (session: string, request: string, turn: string, options: Suggestion[]) =>
+      run(
+        'INSERT OR IGNORE INTO hint_displays(session,request,turn,options) VALUES(?,?,?,?)',
+        session,
+        request,
+        turn,
+        JSON.stringify(options),
+      ),
+    attachHints: (session: string, request: string, message: string) =>
+      client.batch(
+        [
+          {
+            sql: 'UPDATE hint_displays SET message=? WHERE session=? AND request=? AND message IS NULL',
+            args: [message, session, request],
+          },
+          {
+            sql: 'INSERT OR IGNORE INTO lifeline_uses SELECT session,message FROM hint_displays WHERE session=? AND request=? AND message=?',
+            args: [session, request, message],
+          },
+        ],
+        'write',
+      ),
+    shownHints: async (id: string) => {
+      const groups = new Map<string, Suggestion[]>();
+      for (const row of (
+        await run('SELECT message,options FROM hint_displays WHERE session=? AND message IS NOT NULL', id)
+      ).rows) {
+        const key = String(row.message);
+        groups.set(key, [...(groups.get(key) ?? []), ...(JSON.parse(String(row.options)) as Suggestion[])]);
+      }
+      return groups;
+    },
     history: async (persona: string | null, cursor: number) =>
       (
         await run(
@@ -208,10 +260,9 @@ export function learningStore(client: Client) {
     },
     finishJob: async (
       job: { session: string; kind: JobKind; token: string },
-      result: { points?: string[]; cards?: ReviewData['cards']; error?: string },
+      result: { points?: string[]; understoodEchoZh?: string; cards?: ReviewData['cards']; error?: string },
     ) => {
-      const guard =
-        "EXISTS (SELECT 1 FROM jobs WHERE session=? AND kind=? AND token=? AND state='running')";
+      const guard = "EXISTS (SELECT 1 FROM jobs WHERE session=? AND kind=? AND token=? AND state='running')";
       const owner = [job.session, job.kind, job.token];
       const writes: InStatement[] = [];
       if (result.points)
@@ -219,13 +270,34 @@ export function learningStore(client: Client) {
           sql: 'INSERT OR REPLACE INTO summaries(session,points) SELECT ?,? WHERE ' + guard,
           args: [job.session, JSON.stringify(result.points), ...owner],
         });
-      for (const c of result.cards ?? [])
+      if (result.understoodEchoZh !== undefined)
+        writes.push({
+          sql: 'INSERT OR REPLACE INTO call_echoes SELECT ?,? WHERE ' + guard,
+          args: [job.session, result.understoodEchoZh, ...owner],
+        });
+      for (const c of result.cards ?? []) {
         writes.push({
           sql:
             'INSERT OR IGNORE INTO cards(session,message,expression,explanation) SELECT ?,?,?,? WHERE ' +
             guard,
           args: [job.session, c.messageId, c.nativeExpression, c.explanation, ...owner],
         });
+        if (c.category)
+          writes.push({
+            sql: 'INSERT OR REPLACE INTO card_details SELECT ?,?,? WHERE ' + guard,
+            args: [
+              job.session,
+              c.messageId,
+              JSON.stringify({
+                category: c.category,
+                focusPhrase: c.focusPhrase,
+                genericContextZh: c.genericContextZh,
+                genericContextEn: c.genericContextEn,
+              }),
+              ...owner,
+            ],
+          });
+      }
       writes.push({
         sql: 'UPDATE jobs SET state=?,error=?,token=NULL WHERE session=? AND kind=? AND token=?',
         args: [result.error ? 'failed' : 'completed', result.error ?? null, ...owner],
@@ -245,8 +317,10 @@ export function learningStore(client: Client) {
         [
           'SELECT value FROM snapshots WHERE session=?',
           'SELECT kind,state,error FROM jobs WHERE session=?',
-          'SELECT points FROM summaries WHERE session=?',
-          'SELECT message AS messageId,expression AS nativeExpression,explanation FROM cards WHERE session=?',
+          'SELECT points,echo FROM summaries LEFT JOIN call_echoes USING(session) WHERE session=?',
+          `SELECT c.message AS messageId,c.expression AS nativeExpression,c.explanation,d.details,m.content AS originalText
+           FROM cards c JOIN messages m ON m.session=c.session AND m.id=c.message
+           LEFT JOIN card_details d ON d.session=c.session AND d.message=c.message WHERE c.session=?`,
         ].map((sql) => ({ sql, args: [id] })),
         'read',
       );
@@ -258,24 +332,37 @@ export function learningStore(client: Client) {
           error: r.error,
         })) as ReviewData['jobs'],
         points: summary!.rows[0] ? (JSON.parse(String(summary!.rows[0].points)) as string[]) : [],
+        understoodEchoZh: summary!.rows[0]?.echo == null ? null : String(summary!.rows[0].echo),
         cards: cards!.rows.map((r) => ({
+          ...JSON.parse(String(r.details ?? '{}')),
           messageId: String(r.messageId),
+          originalText: String(r.originalText),
           nativeExpression: String(r.nativeExpression),
           explanation: String(r.explanation),
         })),
       };
     },
-    getTranslation: async (id: string, msg: string, source: string) =>
+    getTranslation: async (id: string, msg: string, source: string, target = 'auto') =>
       (
         await run(
-          'SELECT translation FROM translations WHERE session=? AND message=? AND source=?',
+          'SELECT translation FROM ' +
+            (target === 'zh' ? 'peek_translations' : 'translations') +
+            ' WHERE session=? AND message=? AND source=?',
           id,
           msg,
           source,
         )
       ).rows[0]?.translation as string | undefined,
-    saveTranslation: (id: string, msg: string, source: string, text: string) =>
-      run('INSERT OR IGNORE INTO translations VALUES(?,?,?,?)', id, msg, source, text),
+    saveTranslation: (id: string, msg: string, source: string, text: string, target = 'auto') =>
+      run(
+        'INSERT OR IGNORE INTO ' +
+          (target === 'zh' ? 'peek_translations' : 'translations') +
+          ' VALUES(?,?,?,?)',
+        id,
+        msg,
+        source,
+        text,
+      ),
     card: async (id: string, msg: string) =>
       (await run('SELECT expression,audio FROM cards WHERE session=? AND message=?', id, msg)).rows[0],
     saveAudio: (id: string, msg: string, wav: Buffer) =>

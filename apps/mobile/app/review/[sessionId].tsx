@@ -5,19 +5,21 @@ import type { ReviewData } from '@voicemate/shared';
 import { useVoice } from '../../src/state';
 import { api, type Connection } from '../../src/connection';
 import Clip from '../../src/clip';
-import { Page, Title, Txt, s, Act } from '../../src/ui';
+import { Page, Title, Txt, s, Act, color } from '../../src/ui';
 function Row({
   msg,
   card,
   base,
   name,
   connection,
+  settled,
 }: {
   msg: ReviewData['messages'][number];
   card?: ReviewData['cards'][number];
   base: string;
   name: string;
   connection: Connection;
+  settled: boolean;
 }) {
   const [translation, setTranslation] = useState(''),
     [expanded, setExpanded] = useState(false),
@@ -45,11 +47,14 @@ function Row({
       setBusy(false);
     }
   }
+  const focus = card?.focusPhrase;
+  const offset = focus && card ? card.nativeExpression.toLowerCase().indexOf(focus.toLowerCase()) : -1;
   return (
     <View style={s.card} testID="review-line">
       <Txt small>{msg.role === 'user' ? '我' : name}</Txt>
-      <Txt>{msg.content || (msg.role === 'user' ? '（转写不完整）' : '（已打断）')}</Txt>
-      {!!msg.content && msg.status === 'final' && (
+      {!!msg.content && <Txt>{msg.content}</Txt>}
+      {msg.status !== 'final' && <Txt small>{msg.role === 'user' ? '未收齐' : '已打断'}</Txt>}
+      {settled && !!msg.content && msg.status === 'final' && (
         <Act
           label={busy ? '翻译中…' : expanded ? '收起译文' : '查看译文'}
           disabled={busy}
@@ -60,15 +65,27 @@ function Row({
       {!!error && <Txt small>{error}</Txt>}
       {card && (
         <>
-          <Act label={cardOpen ? '收起表达卡' : '有更地道的说法'} onPress={() => setCardOpen(!cardOpen)} />
+          <Act
+            label={cardOpen ? '收起表达卡' : card.category === 'gap_fill' ? '补上刚才那个词' : '更顺嘴的说法'}
+            onPress={() => setCardOpen(!cardOpen)}
+          />
           {cardOpen && (
             <>
-              <Txt>{card.nativeExpression}</Txt>
+              <Text style={s.text}>
+                {offset < 0 || !focus ? (
+                  card.nativeExpression
+                ) : (
+                  <>
+                    {card.nativeExpression.slice(0, offset)}
+                    <Text style={{ fontWeight: '700', color: color.green }}>
+                      {card.nativeExpression.slice(offset, offset + focus.length)}
+                    </Text>
+                    {card.nativeExpression.slice(offset + focus.length)}
+                  </>
+                )}
+              </Text>
               <Txt small>{card.explanation}</Txt>
-              <Clip
-                connection={connection}
-                path={base + '/cards/' + encodeURIComponent(msg.id) + '/audio'}
-              />
+              <Clip connection={connection} path={base + '/cards/' + encodeURIComponent(msg.id) + '/audio'} />
             </>
           )}
         </>
@@ -78,7 +95,7 @@ function Row({
 }
 function Review({ id }: { id: string }) {
   const a = useVoice(),
-    [data, setData] = useState<ReviewData & { persona: string }>(),
+    [data, setData] = useState<ReviewData & { persona: string; ended: number | null }>(),
     [error, setError] = useState(''),
     [epoch, setEpoch] = useState(0),
     base = '/sessions/' + encodeURIComponent(id);
@@ -88,7 +105,10 @@ function Review({ id }: { id: string }) {
       timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const r = await api<ReviewData & { persona: string }>(a.connection, base + '/review');
+        const r = await api<ReviewData & { persona: string; ended: number | null }>(
+          a.connection,
+          base + '/review',
+        );
         if (!alive) return;
         setData(r);
         setError('');
@@ -112,15 +132,51 @@ function Review({ id }: { id: string }) {
       setError((e as Error).message);
     }
   }
-  const p = a.personas.find((p) => p.id === (data?.snapshot?.persona.id ?? data?.persona)),
+  const p =
+      a.personas.find((p) => p.id === (data?.snapshot?.persona.id ?? data?.persona)) ??
+      (a.lastSession === id ? a.partner : undefined),
     name = data?.snapshot?.persona.name ?? p?.name ?? '伙伴';
+  const local =
+    a.lastSession === id && !a.callError && !data?.ended
+      ? a.lines
+          .filter((l) => l.text || l.interrupted)
+          .map((l) => ({
+            id: l.messageId,
+            role: l.role,
+            content: l.text,
+            status: l.final && !l.interrupted ? 'final' : 'incomplete',
+          }))
+      : [];
+  const messages = local.length ? local : (data?.messages ?? []);
+  const summary = data?.jobs.find((j) => j.kind === 'summary');
+  const review = data?.jobs.find((j) => j.kind === 'review');
+  const hasUser = messages.some((m) => m.role === 'user' && m.status === 'final' && m.content.trim());
   return (
     <Page>
       <View style={s.between}>
         <Act label="返回通讯录" onPress={() => router.replace('/')} />
-        {p && <Act label="再拨一次" onPress={() => a.dial(p, data?.snapshot?.mode)} />}
+        {p && (
+          <Act
+            label="再拨一次"
+            disabled={a.phase !== 'ended' && a.phase !== 'idle'}
+            onPress={() => a.dial(p, data?.snapshot?.mode)}
+          />
+        )}
       </View>
       <Title>通话复盘</Title>
+      {(!summary || summary.state !== 'completed' || !!data?.understoodEchoZh) && (
+        <View style={[s.card, { borderLeftWidth: 3, borderLeftColor: color.green }]}>
+          <Text style={s.headline}>{name} 听懂了</Text>
+          {summary?.state === 'failed' ? (
+            <>
+              <Txt small>这通电话的回响暂时没生成出来。</Txt>
+              <Act label="重试回响" onPress={() => void retry('summary')} />
+            </>
+          ) : (
+            <Txt>{data?.understoodEchoZh || '正在整理这通电话的回响…'}</Txt>
+          )}
+        </View>
+      )}
       {!!a.callError && a.lastSession === id && <Txt small>{a.callError}</Txt>}
       {!!error && (
         <>
@@ -128,7 +184,7 @@ function Review({ id }: { id: string }) {
           <Act label="刷新" onPress={() => setEpoch((n) => n + 1)} />
         </>
       )}
-      {!data && !error && <Txt>正在读取原话…</Txt>}
+      {!data && !local.length && !error && <Txt>正在读取原话…</Txt>}
       {!!data?.points.length && (
         <View style={s.card}>
           <Text style={s.headline}>通话简报</Text>
@@ -137,31 +193,28 @@ function Review({ id }: { id: string }) {
           ))}
         </View>
       )}
-      {data?.jobs.map((j) =>
-        j.state === 'completed' ? null : (
-          <View key={j.kind} style={s.row}>
-            <Txt small>
-              {j.kind === 'summary' ? '简报' : '表达卡'}
-              {j.state === 'failed' ? '生成失败' : '整理中…'}
-            </Txt>
-            {j.state === 'failed' && <Act label="重试" onPress={() => void retry(j.kind)} />}
-          </View>
-        ),
-      )}
-      {data?.jobs.some((j) => j.kind === 'review' && j.state === 'completed') && !data.cards.length && (
-        <Txt small>本次没有需要点拨的表达。</Txt>
-      )}
-      {data && !data.messages.length && <Txt>这次通话没有留下发言。</Txt>}
-      {data?.messages.map((msg) => (
+      {data?.ended && !messages.length ? <Txt>这次通话没有留下发言。</Txt> : null}
+      {messages.map((msg) => (
         <Row
           key={msg.id}
           msg={msg}
-          card={data.cards.find((c) => c.messageId === msg.id)}
+          card={data?.cards.find((c) => c.messageId === msg.id)}
+          settled={!!data?.ended}
           base={base}
           name={name}
           connection={a.connection}
         />
       ))}
+      {review?.state === 'failed' ? (
+        <View style={s.row}>
+          <Txt small>表达卡暂时没生成出来。</Txt>
+          <Act label="重试表达卡" onPress={() => void retry('review')} />
+        </View>
+      ) : review?.state === 'completed' ? (
+        hasUser && !data?.cards.length && <Txt small>这通聊得很自然，没有需要特意调整的地方。</Txt>
+      ) : (
+        hasUser && <Txt small>正在整理表达卡…</Txt>
+      )}
     </Page>
   );
 }

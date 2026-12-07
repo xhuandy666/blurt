@@ -97,7 +97,7 @@ for (const mode of ['native', 'cascade'] as const)
         { translation: '我明天有一场面试。' },
       ]);
       assert.equal(
-        f.models.requests.filter((r) => r.body.messages?.[0].content.includes('Translate the entire'))
+        f.models.requests.filter((r) => r.body.messages?.[0].content.includes('Translate only the target'))
           .length,
         1,
       );
@@ -167,8 +167,7 @@ test('interrupted summary is reclaimed after reopening SQLite without duplicatin
       assert.equal(result.cards.length, 1);
       assert.deepEqual(result.points, ['Interview tomorrow']);
       assert.equal(
-        next.models.requests.filter((r) => r.body.messages?.[0].content.includes('nativeExpression'))
-          .length,
+        next.models.requests.filter((r) => r.body.messages?.[0].content.includes('nativeExpression')).length,
         0,
       );
     } finally {

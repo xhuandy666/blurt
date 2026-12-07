@@ -1,7 +1,7 @@
 import { sampleRate } from '@voicemate/shared';
 
 export class CallAudio {
-  readonly ctx: AudioContext;
+  readonly ctx: AudioContext & { readonly sinkId?: string; setSinkId?(id: string): Promise<void> };
   private stream?: MediaStream;
   private recorder?: AudioWorkletNode;
   private disposed = false;
@@ -13,16 +13,36 @@ export class CallAudio {
   private loudFrames = 0;
   private muted = false;
   private playingId = '';
+  private selectedOutput?: MediaDeviceInfo;
+  private refreshOutput = async () => {
+    const selected = this.selectedOutput;
+    if (!selected || this.disposed) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      if (
+        this.disposed ||
+        this.selectedOutput !== selected ||
+        devices.some((d) => d.deviceId === selected.deviceId)
+      )
+        return;
+      this.selectedOutput = undefined;
+      await this.ctx.setSinkId?.('');
+    } catch {
+      // Device enumeration can be unavailable after permission is revoked.
+    }
+  };
   constructor(
     private frame: (chunk: string) => void,
     private speech: () => void,
     private finished: (id: string) => void,
     private level: (value: number) => void,
     private failure: (message: string) => void,
+    private playbackStart: (id: string, at: number) => void,
   ) {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
       throw Error('请从本机 localhost 或手机信任的 HTTPS 地址打开，以使用麦克风。');
     this.ctx = new AudioContext();
+    navigator.mediaDevices.addEventListener?.('devicechange', this.refreshOutput);
   }
 
   async open() {
@@ -72,6 +92,21 @@ export class CallAudio {
       t.enabled = !value;
     });
   }
+  private devices() {
+    return navigator.mediaDevices as MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
+  }
+  outputRoute() {
+    if (!this.ctx.setSinkId || !this.devices().selectAudioOutput) return 'system';
+    return this.selectedOutput && this.ctx.sinkId === this.selectedOutput.deviceId
+      ? this.selectedOutput.label || '选择输出'
+      : '选择输出';
+  }
+  async toggleRoute() {
+    const device = await this.devices().selectAudioOutput?.();
+    if (!device || this.disposed || !this.ctx.setSinkId) return;
+    await this.ctx.setSinkId(device.deviceId);
+    this.selectedOutput = device;
+  }
   play(id: string, base64: string) {
     if (this.disposed) return;
     if (this.playingId !== id) {
@@ -88,6 +123,11 @@ export class CallAudio {
     source.buffer = buffer;
     source.connect(this.ctx.destination);
     const start = Math.max(this.ctx.currentTime + 0.008, this.next);
+    if (!this.schedule.length && typeof this.ctx.getOutputTimestamp === 'function') {
+      const stamp = this.ctx.getOutputTimestamp();
+      if (stamp.performanceTime && stamp.contextTime !== undefined)
+        this.playbackStart(id, stamp.performanceTime + (start - stamp.contextTime) * 1000);
+    }
     this.next = start + buffer.duration;
     this.schedule.push({ start, length: buffer.duration });
     this.tracks.add(source);
@@ -126,6 +166,7 @@ export class CallAudio {
   close() {
     if (this.disposed) return;
     this.disposed = true;
+    navigator.mediaDevices.removeEventListener?.('devicechange', this.refreshOutput);
     this.clear();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.recorder?.disconnect();

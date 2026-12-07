@@ -46,17 +46,17 @@ try {
     transcript: 'I have a 面试 tomorrow.',
   });
   await page.getByText('I have a 面试 tomorrow.').waitFor();
-  await page.getByRole('button', { name: '全部字幕' }).click();
-  assert.equal(await page.getByText('I have a 面试 tomorrow.').count(), 0);
   await page.getByRole('button', { name: '只看对方' }).click();
-  await page.getByText('盲听模式已开启').waitFor();
+  assert.equal(await page.getByText('I have a 面试 tomorrow.').count(), 0);
   await page.getByRole('button', { name: '盲听' }).click();
+  await page.getByText('没听清？轻点头像偷看上一句').waitFor();
+  await page.getByRole('button', { name: '全部字幕' }).click();
   await page.getByText('I have a 面试 tomorrow.').waitFor();
   await page.getByRole('button', { name: '静音', exact: true }).click();
   await page.getByRole('button', { name: '取消静音' }).waitFor();
   await page.getByRole('button', { name: '救生圈' }).click();
-  await page.getByText('我准备好了。').waitFor();
-  await page.getByText('有什么建议吗？').waitFor();
+  await page.getByText('For me, it was ___.').waitFor();
+  await page.getByText('What about you?').waitFor();
   f.send({ type: 'response.created', response: { id: 'reply-2' } });
   f.send({
     type: 'response.output_audio.delta',
@@ -73,7 +73,7 @@ try {
   f.send({ type: 'response.output_audio.done', response_id: 'reply-2' });
   f.send({ type: 'response.done', response: { id: 'reply-2', status: 'completed' } });
   await page.getByText('Good luck with the interview!').waitFor();
-  await page.getByText('正在听你说').waitFor();
+  await page.getByText('已静音 · 仍可听见对方').waitFor();
   await page.getByRole('button', { name: '取消静音' }).click();
   while (Date.now() < holdUntil) {
     await f.inbox.take('input_audio_buffer.append');
@@ -85,7 +85,7 @@ try {
   const userRow = page.getByTestId('review-line').filter({ hasText: 'I have a 面试 tomorrow.' });
   await userRow.getByRole('button', { name: '查看译文' }).click();
   await userRow.getByText('我明天有一场面试。').waitFor();
-  await userRow.getByText('有更地道的说法').click();
+  await userRow.getByText('补上刚才那个词').click();
   await userRow.getByRole('button', { name: '听伙伴朗读' }).click();
   await userRow.locator('audio[src^="blob:"]').waitFor();
   const reviewUrl = page.url();

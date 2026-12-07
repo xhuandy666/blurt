@@ -23,6 +23,8 @@ export const clientEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('playback.finished'), messageId: id }),
   z.object({ type: z.literal('audio.commit'), turnId: id }),
   z.object({ type: z.literal('lifeline.request'), requestId: id, turnId: id }),
+  z.object({ type: z.literal('lifeline.shown'), requestId: id, turnId: id }),
+  z.object({ type: z.literal('lifeline.dismiss'), requestId: id, turnId: id }),
   z.object({ type: z.literal('session.end') }),
 ]);
 export type ClientEvent = z.infer<typeof clientEvent>;
@@ -32,6 +34,7 @@ export type ServerEvent =
       type: 'session.ready';
       sessionId: string;
       providerMode: 'native' | 'cascade';
+      hintReceipts?: boolean;
       audioConfig: typeof audioConfig;
     }
   | { type: 'state.changed'; state: 'thinking' | 'listening'; messageId?: string }

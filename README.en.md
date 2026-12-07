@@ -1,4 +1,4 @@
-# VoiceMate
+# Blurt
 
 [简体中文](README.md)
 
@@ -16,7 +16,7 @@ From a checkout, copy `.env.example` to `.env`. Set `OPENAI_API_KEY` to your ser
 docker compose up -d --build --wait
 ```
 
-Open the contact list on the same computer, enter the access token in Settings, allow microphone access and call Milo. An API key with Realtime access is sufficient for the default call. Hints, reviews and expression playback use additional model endpoints. [Open VoiceMate locally](http://127.0.0.1:8787)
+Open the contact list on the same computer, enter the access token in Settings, allow microphone access and call Milo. An API key with Realtime access is sufficient for the default call. Hints, reviews and expression playback use additional model endpoints. [Open Blurt locally](http://127.0.0.1:8787)
 
 After a tagged release, set `VOICEMATE_IMAGE=ghcr.io/xhuandy666/blurt:<release-tag>` in `.env` and run `docker compose pull app && docker compose up -d --no-build --wait`. A private package requires a registry login with package read access. Compose binds the gateway to loopback. Its named volume at `/app/data` contains conversation history, contact memory, cached clips and the encryption key. Keep the same Compose project name across upgrades. Stop the service before backing up the entire volume. `docker compose down` preserves it.
 

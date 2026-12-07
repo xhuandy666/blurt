@@ -28,7 +28,7 @@ function Brand() {
           <View key={i} style={{ height: h, width: 2.5, borderRadius: 2, backgroundColor: '#f0f3d7' }} />
         ))}
       </View>
-      <Text style={d.wordmark}>VoiceMate</Text>
+      <Text style={d.wordmark}>Blurt</Text>
     </View>
   );
 }

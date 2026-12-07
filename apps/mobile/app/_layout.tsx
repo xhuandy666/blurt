@@ -5,7 +5,7 @@ import { AppProvider } from '../src/state';
 export default function Layout() {
   useEffect(() => {
     if (Platform.OS !== 'web') return;
-    document.title = 'VoiceMate · 通讯录';
+    document.title = 'Blurt · 通讯录';
     const links = [
       ['manifest', '/manifest.webmanifest'],
       ['apple-touch-icon', '/icon-192.png'],
@@ -24,7 +24,7 @@ export default function Layout() {
         screenOptions={{
           headerShown: false,
           animation: 'none',
-          contentStyle: { backgroundColor: '#f8f9f5' },
+          contentStyle: { backgroundColor: '#F6F3EC' },
         }}
       />
     </AppProvider>

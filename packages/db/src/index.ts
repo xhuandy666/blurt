@@ -72,13 +72,22 @@ export async function openStore(path: string) {
           set: { content: row.content, status: row.status },
         })
         .run(),
-    end: (id: string, reason: string) =>
+    end: (id: string, reason: string, effectiveCandidate?: boolean) =>
       client.batch(
         [
           {
             sql: 'UPDATE sessions SET ended=?,reason=? WHERE id=? AND ended IS NULL',
             args: [Date.now(), reason, id],
           },
+          ...(effectiveCandidate === undefined
+            ? []
+            : [
+                {
+                  sql: `INSERT OR IGNORE INTO call_outcomes SELECT ?,? AND EXISTS(SELECT 1 FROM messages
+              WHERE session=? AND role='user' AND status='final' AND length(trim(content))>0)`,
+                  args: [id, Number(effectiveCandidate), id],
+                },
+              ]),
           ...queueJobs(id),
         ],
         'write',

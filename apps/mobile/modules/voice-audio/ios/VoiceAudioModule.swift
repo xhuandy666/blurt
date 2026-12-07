@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import ExpoModulesCore
 
 public final class VoiceAudioModule: Module {
@@ -19,8 +20,17 @@ public final class VoiceAudioModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("VoiceAudio")
-    Events("frame", "finished", "audioError")
+    Events("frame", "finished", "playbackStart", "audioError")
     Function("start") { try self.queue.sync { try self.startAudio() } }
+    Function("route") { self.queue.sync { self.outputRoute() } }
+    Function("toggleRoute") {
+      try self.queue.sync {
+        let route = self.outputRoute()
+        if route == "receiver" || route == "speaker" {
+          try AVAudioSession.sharedInstance().overrideOutputAudioPort(route == "receiver" ? .speaker : .none)
+        }
+      }
+    }
     Function("mute") { (on: Bool) in
       self.micLock.lock()
       self.muted = on
@@ -48,9 +58,10 @@ public final class VoiceAudioModule: Module {
     let session = AVAudioSession.sharedInstance()
     do {
       try session.setCategory(
-        .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+        .playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
       try session.setPreferredIOBufferDuration(0.02)
       try session.setActive(true)
+      if outputRoute() == "receiver" { try session.overrideOutputAudioPort(.speaker) }
       let engine = AVAudioEngine()
       let input = engine.inputNode
       try input.setVoiceProcessingEnabled(true)
@@ -135,6 +146,16 @@ public final class VoiceAudioModule: Module {
     }
   }
 
+  private func outputRoute() -> String {
+    guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first else { return "system" }
+    switch port.portType {
+    case .builtInReceiver: return "receiver"
+    case .builtInSpeaker: return UIDevice.current.userInterfaceIdiom == .phone ? "speaker" : "system"
+    case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio: return "headset"
+    default: return "system"
+    }
+  }
+
   private func enqueue(_ id: String, _ chunk: String) {
     guard engine?.isRunning == true, let data = Data(base64Encoded: chunk), data.count >= 2 else {
       return
@@ -156,10 +177,14 @@ public final class VoiceAudioModule: Module {
       }
     }
     let generation = epoch
+    let firstBuffer = scheduled == 0
     scheduled += Int64(count)
     player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
       self?.queue.async { [weak self] in
         guard let self, self.epoch == generation else { return }
+        if firstBuffer {
+          self.sendEvent("playbackStart", ["id": id, "elapsedMs": Double(count) / 24.0])
+        }
         self.completed += Int64(count)
         self.finishIfPlayed()
       }

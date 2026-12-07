@@ -1,8 +1,10 @@
-# VoiceMate
+# Blurt
 
 [English](README.en.md) · [Blurt v1.0 阶段开发文档](docs/Blurt-v1.0-阶段开发文档.md) · [前期产品设计稿](docs/产品设计-v1.0.md) · [Demo 开发与验收基线](docs/MVP-v0.1-开发文档.md)
 
-VoiceMate 是一个纯语音英语陪练项目。浏览器、Android 和 iOS 客户端共用通话和复盘流程，三位预置伙伴默认都使用 OpenAI Realtime。选好伙伴后拨号，对方主动问候。卡壳时可看两句参考回答，挂断后逐句查译文、听地道表达，也可以再次拨号接着聊。
+Blurt 是一个纯语音英语陪练项目。浏览器、Android 和 iOS 客户端共用通话和复盘流程，三位预置伙伴默认都使用 OpenAI Realtime。选好伙伴后拨号，对方主动问候。卡壳时可看两句参考回答，挂断后逐句查译文、听地道表达，也可以再次拨号接着聊。
+
+Milo 默认使用慢聊。在「通讯录 → Milo 的个人信息 → 编辑」选择「慢聊」或「自然」，保存后下次拨号生效。救生圈提供一句可填空的回答和一句反问。盲听时轻点头像可以偷看对方上一句，再点「译」看中文。挂断后先看听懂回响，两人的原话都能逐句展开译文，每通精选 0–3 张表达卡。救生圈、回响和译文共用「设置 → 学习复盘」的文本模型。
 
 <img src="docs/assets/voicemate-demo.gif" width="280" alt="从通讯录拨号，查看救生圈，挂断后展开逐句译文">
 
@@ -135,7 +137,7 @@ USB 调试时可运行 `adb reverse tcp:8787 tcp:8787`，在 App 设置填写 `h
 
 ### iPhone 自签安装
 
-在安装完整 Xcode 和 CocoaPods 的 Mac 上配对 iPhone，启用开发者模式。在 `apps/mobile` 执行 `pnpm exec expo prebuild --platform ios`，打开生成的 `ios/VoiceMate.xcworkspace`，为 VoiceMate target 选择自己的签名团队。选择设备并用 Xcode 运行，或执行 `pnpm exec expo run:ios --device --configuration Release`。开发者账户如要求唯一的 Bundle ID，可在本地配置后重新生成工程。手机端填入与 Safari 相同的 HTTPS 网关。
+在安装完整 Xcode 和 CocoaPods 的 Mac 上配对 iPhone，启用开发者模式。在 `apps/mobile` 执行 `pnpm exec expo prebuild --platform ios`，打开生成的 `ios/Blurt.xcworkspace`，为 Blurt target 选择自己的签名团队。选择设备并用 Xcode 运行，或执行 `pnpm exec expo run:ios --device --configuration Release`。开发者账户如要求唯一的 Bundle ID，可在本地配置后重新生成工程。手机端填入与 Safari 相同的 HTTPS 网关。
 
 也可以在仓库的 Actions 页面手动运行 **Build iOS device IPA**。成功后下载 `VoiceMate-unsigned-device`，解压得到带 JS 资源的 `VoiceMate-unsigned.ipa`，用自己的 Apple 开发签名重签后安装。[iOS 设备构建](https://github.com/xhuandy666/blurt/actions/workflows/ios-device.yml)
 

@@ -13,14 +13,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 export const color = {
-  paper: '#f8f9f5',
-  card: '#ffffff',
-  ink: '#19382f',
-  muted: '#5e7067',
-  line: '#dbe2d9',
-  green: '#204d3d',
-  soft: '#e9efe7',
-  red: '#994b3d',
+  paper: '#F6F3EC',
+  card: '#FCFBF7',
+  ink: '#1F2421',
+  muted: '#59615C',
+  line: '#E6DFD3',
+  green: '#1F4E3D',
+  soft: '#E6F0EC',
+  red: '#C84B3B',
 };
 export const serif = Platform.select({ ios: 'Georgia', android: 'serif', web: 'Georgia, serif' });
 export const pictures: Record<string, ImageSourcePropType> = {
@@ -43,11 +43,18 @@ export function Avatar({ id, name, size = 70 }: { id: string; name: string; size
     </View>
   );
 }
-export function Page({ children, wide = false }: React.PropsWithChildren<{ wide?: boolean }>) {
+export function Page({
+  children,
+  wide = false,
+  fill = false,
+}: React.PropsWithChildren<{ wide?: boolean; fill?: boolean }>) {
   return (
     <SafeAreaView style={s.safe}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.scroll}>
-        <View style={[s.page, wide && { maxWidth: 1080 }]}>{children}</View>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[s.scroll, fill && { flexGrow: 1 }]}
+      >
+        <View style={[s.page, wide && { maxWidth: 1080 }, fill && { flexGrow: 1 }]}>{children}</View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -186,7 +193,7 @@ export function Field({
 }
 export const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: color.paper },
-  scroll: { alignItems: 'center', paddingHorizontal: 18, paddingTop: 22, paddingBottom: 44 },
+  scroll: { alignItems: 'center', paddingHorizontal: 16, paddingTop: 22, paddingBottom: 44 },
   page: { width: '100%', maxWidth: 640, gap: 15 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
@@ -198,13 +205,13 @@ export const s = StyleSheet.create({
     padding: 20,
     gap: 12,
   },
-  title: { color: color.ink, fontFamily: serif, fontSize: 33, lineHeight: 43 },
+  title: { color: color.ink, fontSize: 22, lineHeight: 29, fontWeight: '600' },
   headline: { color: color.ink, fontSize: 19, fontWeight: '600' },
   text: { color: color.ink, fontSize: 15, lineHeight: 23 },
   small: { color: color.muted, fontSize: 13, lineHeight: 20 },
   btn: {
     alignSelf: 'flex-start',
-    minHeight: 42,
+    minHeight: 48,
     paddingHorizontal: 17,
     paddingVertical: 10,
     borderRadius: 24,

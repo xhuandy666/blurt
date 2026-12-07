@@ -34,9 +34,9 @@ export async function modelFixture(apiKey: string) {
     }
     const prompt = body.messages[0].content;
     let answer: unknown;
-    if (prompt.includes('Extract 3')) {
+    if (prompt.includes('understoodEchoZh')) {
       if (controls.pauseSummary) return;
-      answer = { points: ['Interview tomorrow'] };
+      answer = { understoodEchoZh: '你说明天有一场面试。', points: ['Interview tomorrow'] };
     } else if (prompt.includes('nativeExpression')) {
       if (controls.failReview) {
         res.writeHead(503);
@@ -49,6 +49,11 @@ export async function modelFixture(apiKey: string) {
           .filter((p) => p.original.includes('面试'))
           .map((p) => ({
             messageId: p.messageId,
+            category: 'gap_fill',
+            originalText: p.original,
+            focusPhrase: 'interview',
+            genericContextZh: '谈到面试安排',
+            genericContextEn: 'talking about an interview',
             nativeExpression: 'I have an interview tomorrow.',
             explanation: '面试可以用 interview。',
           })),
@@ -56,9 +61,21 @@ export async function modelFixture(apiKey: string) {
     } else if (prompt.includes('Translate')) answer = { translation: '我明天有一场面试。' };
     else
       answer = {
-        suggestions: [
-          { targetText: 'I feel ready.', nativeHint: '我准备好了。' },
-          { targetText: 'Any tips?', nativeHint: '有什么建议吗？' },
+        options: [
+          {
+            type: 'answer',
+            english: 'For me, it was ___.',
+            cueZh: '说自己的感受',
+            slotHintZh: '填中文也可以',
+            matchedSavedExpressionId: null,
+          },
+          {
+            type: 'bounce',
+            english: 'What about you?',
+            cueZh: '问问对方',
+            slotHintZh: null,
+            matchedSavedExpressionId: null,
+          },
         ],
       };
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }));

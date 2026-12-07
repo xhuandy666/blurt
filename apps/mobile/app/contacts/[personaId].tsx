@@ -50,6 +50,7 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
     for (const key of ['name', 'relationship', 'instructions', 'voice', 'edgeVoice'] as const)
       if (draft[key].trim() !== data.persona[key]) change.persona[key] = draft[key].trim();
     if (draft.mode !== data.persona.mode) change.persona.mode = draft.mode;
+    if (draft.pace !== data.persona.pace) change.persona.pace = draft.pace;
     if (draft.tts !== data.persona.tts) change.persona.tts = draft.tts;
     if (notes !== data.memory.notes.join('\n'))
       change.memory = { notes, revision: data.memory.revision, through: data.memory.through };
@@ -118,6 +119,24 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
                 {field('name', '姓名')}
                 {field('relationship', '关系')}
                 {field('instructions', '人设')}
+                {draft.mode === 'native' && (
+                  <>
+                    <Txt small>通话节奏 · 下次拨号生效</Txt>
+                    <View style={s.row}>
+                      {(['relaxed', 'natural'] as const).map((pace) => (
+                        <Act
+                          key={pace}
+                          label={pace === 'relaxed' ? '慢聊' : '自然'}
+                          kind={(draft.pace ?? 'relaxed') === pace ? 'primary' : 'soft'}
+                          onPress={() => setDraft({ ...draft, pace })}
+                        />
+                      ))}
+                    </View>
+                    <Txt small>
+                      {draft.pace === 'natural' ? '接话更紧凑，适合随口聊。' : '想词时多留一点空白。'}
+                    </Txt>
+                  </>
+                )}
               </View>
               <View style={s.card}>
                 <Field
@@ -167,6 +186,12 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
             </>
           ) : (
             <>
+              {data.persona.mode === 'native' && (
+                <View style={s.between}>
+                  <Txt>通话节奏 · {data.persona.pace === 'natural' ? '自然' : '慢聊'}</Txt>
+                  <Act label="语音通话" onPress={() => a.dial(data.persona)} />
+                </View>
+              )}
               <View style={c.section}>
                 <Text style={c.label}>人设</Text>
                 <Txt>{data.persona.instructions}</Txt>

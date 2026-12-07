@@ -4,10 +4,13 @@ import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from '
 type Events = {
   frame: (e: { chunk: string; level: number }) => void;
   finished: (e: { id: string }) => void;
+  playbackStart: (e: { id: string; elapsedMs: number }) => void;
   audioError: (e: { message: string }) => void;
 };
 declare class AudioModule extends NativeModule<Events> {
   start(): void;
+  route?(): string;
+  toggleRoute?(): void;
   mute(on: boolean): void;
   enqueue(id: string, chunk: string): void;
   done(id: string): void;
@@ -26,13 +29,13 @@ export class CallAudio {
     private finished: (id: string) => void,
     private level: (n: number) => void,
     private failure: (s: string) => void,
+    private playbackStart: (id: string, at: number) => void,
   ) {}
   async open() {
     const existing = await getRecordingPermissionsAsync();
     const permission = existing.granted ? existing : await requestRecordingPermissionsAsync();
     if (this.closed) return;
-    if (!permission.granted)
-      throw Error('麦克风权限未开启。请在系统设置中允许 VoiceMate 使用麦克风，再拨一次。');
+    if (!permission.granted) throw Error('麦克风权限未开启。请在系统设置中允许 Blurt 使用麦克风，再拨一次。');
     // Android's system permission dialog may temporarily background the Activity.
     if (AppState.currentState !== 'active') {
       await new Promise<void>((resolve, reject) => {
@@ -45,7 +48,7 @@ export class CallAudio {
         });
         const timer = setTimeout(() => {
           sub.remove();
-          reject(Error('请返回 VoiceMate 后重新拨号。'));
+          reject(Error('请返回 Blurt 后重新拨号。'));
         }, 3000);
       });
     }
@@ -63,6 +66,9 @@ export class CallAudio {
       mod.addListener('finished', ({ id }) => {
         if (!this.closed) this.finished(id);
       }),
+      mod.addListener('playbackStart', ({ id, elapsedMs }) => {
+        if (!this.closed) this.playbackStart(id, performance.now() - elapsedMs);
+      }),
       mod.addListener('audioError', ({ message }) => {
         if (!this.closed) this.failure(message);
       }),
@@ -76,6 +82,12 @@ export class CallAudio {
   }
   play(id: string, chunk: string) {
     this.module?.enqueue(id, chunk);
+  }
+  outputRoute() {
+    return this.module?.route?.() ?? 'system';
+  }
+  async toggleRoute() {
+    this.module?.toggleRoute?.();
   }
   done(id: string) {
     this.module?.done(id);

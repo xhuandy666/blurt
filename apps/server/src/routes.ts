@@ -12,6 +12,7 @@ export function apiRoutes(
   learn: LearningService,
   authorize: (token: string, host: string) => boolean,
   endCall: (id: string) => Promise<void>,
+  flushPeek: (id: string, message: string) => Promise<void> | undefined,
 ) {
   const api = new Hono();
   const tickets = new Map<string, number>();
@@ -129,9 +130,44 @@ export function apiRoutes(
     if (!row?.ended || !msg.content.trim() || msg.status !== 'final')
       return c.json({ error: '发言尚未完成' }, 409);
     try {
-      return c.json({ translation: await learn.translation(id, msg.id, msg.content) });
+      const previous = row.messages[row.messages.indexOf(msg) - 1];
+      return c.json({
+        translation: await learn.translation(
+          id,
+          msg.id,
+          msg.content,
+          previous?.status === 'final' ? previous.content : '',
+        ),
+      });
     } catch {
       return c.json({ error: '翻译失败，可以重试。' }, 502);
+    }
+  });
+  api.post('/sessions/:id/messages/:message/peek-translation', async (c) => {
+    const id = c.req.param('id');
+    const message = c.req.param('message');
+    const pending = flushPeek(id, message);
+    if (!pending) return c.json({ error: '这句已更新或电话已结束' }, 409);
+    await pending;
+    const row = await db.read(id);
+    const msg = row?.messages.find(
+      (m) => m.id === message && m.role === 'assistant' && m.status === 'final' && m.content.trim(),
+    );
+    if (!row || row.ended || !msg || msg.id !== c.req.param('message'))
+      return c.json({ error: '这一句已更新' }, 409);
+    try {
+      const previous = row.messages[row.messages.indexOf(msg) - 1];
+      return c.json({
+        translation: await learn.translation(
+          id,
+          msg.id,
+          msg.content,
+          previous?.status === 'final' ? previous.content : '',
+          'zh',
+        ),
+      });
+    } catch {
+      return c.json({ error: '暂时翻不出来，可以再试一次。' }, 502);
     }
   });
   api.post('/sessions/:id/cards/:message/audio', async (c) => {

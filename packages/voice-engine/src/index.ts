@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import { sampleRate, type ServerEvent } from '@voicemate/shared';
+import { realtimePacing, sampleRate, type Pace, type ServerEvent } from '@voicemate/shared';
 
 export interface RealtimeConfig {
   apiKey: string;
@@ -7,6 +7,8 @@ export interface RealtimeConfig {
   voice: string;
   transcription: string;
   instructions: string;
+  pace?: Pace;
+  opening?: string;
 }
 export interface Hooks {
   ready(): void;
@@ -60,6 +62,7 @@ export class OpenAIRealtime implements VoiceProvider {
         session: {
           type: 'realtime',
           output_modalities: ['audio'],
+          max_output_tokens: 180,
           instructions: this.config.instructions,
           audio: {
             input: {
@@ -67,8 +70,7 @@ export class OpenAIRealtime implements VoiceProvider {
               transcription: { model: this.config.transcription },
               turn_detection: {
                 type: 'server_vad',
-                prefix_padding_ms: 300,
-                silence_duration_ms: 410,
+                ...realtimePacing[this.config.pace ?? 'relaxed'],
                 create_response: true,
                 interrupt_response: false,
               },
@@ -159,6 +161,20 @@ export class OpenAIRealtime implements VoiceProvider {
       }
       case 'session.updated':
         if (this.ready) return;
+        if (e.session?.audio?.input?.turn_detection) {
+          const actual = e.session.audio.input.turn_detection;
+          const expected = realtimePacing[this.config.pace ?? 'relaxed'];
+          if (
+            actual.type !== 'server_vad' ||
+            actual.silence_duration_ms !== expected.silence_duration_ms ||
+            actual.prefix_padding_ms !== expected.prefix_padding_ms ||
+            typeof actual.threshold !== 'number' ||
+            Math.abs(actual.threshold - expected.threshold) > 0.001
+          ) {
+            this.hooks.fail('这次通话的节奏设置没有生效，请检查语音设置后重新接通。');
+            return;
+          }
+        }
         this.ready = true;
         this.hooks.ready();
         this.send({
@@ -166,7 +182,8 @@ export class OpenAIRealtime implements VoiceProvider {
           response: {
             instructions:
               this.config.instructions +
-              ' Start the call now. If a past topic is available, naturally ask about it. Otherwise ask one easy question about their day.',
+              '\n' +
+              (this.config.opening ?? 'Open with one concrete everyday question.'),
           },
         });
         return;
