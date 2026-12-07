@@ -228,7 +228,12 @@ export interface ReviewData {
   id: string;
   snapshot: CallSnapshot | null;
   messages: { id: string; ordinal?: number; role: string; content: string; status: string }[];
-  jobs: { kind: JobKind; state: 'pending' | 'running' | 'completed' | 'failed'; error: string | null }[];
+  jobs: {
+    kind: JobKind;
+    state: 'pending' | 'running' | 'completed' | 'failed';
+    error: string | null;
+    missing?: 'microStatus';
+  }[];
   points: string[];
   understoodEchoZh?: string | null;
   promotion?: { revision: number } | null;

@@ -4,7 +4,7 @@ on:
     inputs:
       tag:
         description: Candidate version to build (no publication)
-        default: v0.1.0-rc.1
+        default: v1.0.0-rc.1
         required: true
   push:
     tags: ['v*']
@@ -36,24 +36,29 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: docker build -t voicemate/local:dev .
-      - run: bash scripts/test-compose.sh
-      - if: github.event_name == 'push'
-        run: docker save voicemate/local:dev | gzip -1 > "${{ matrix.arch }}.tar.gz"
+      - name: Rehearse upgrade and rollback from the last verified Demo
+        env:
+          BLURT_LEGACY_IMAGE: blurt/demo:upgrade
+        run: |
+          set -eo pipefail
+          git archive 2b285b3f43619aa3cef09b50a567e8a6dde8f05e | docker build -t "$BLURT_LEGACY_IMAGE" -
+          bash scripts/test-compose.sh
+      - run: docker save voicemate/local:dev | gzip -1 > "${{ matrix.arch }}.tar.gz"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
         with:
           name: image-${{ matrix.arch }}
           path: ${{ matrix.arch }}.tar.gz
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
   android:
     needs: verify

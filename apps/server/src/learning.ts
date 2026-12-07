@@ -61,6 +61,31 @@ export function learningService(db: Store, settings: SettingsStore) {
       try {
         const row = await db.read(job.session);
         if (!row) throw Error('missing session');
+        if (job.microGeneration !== undefined) {
+          const profile = await db.profile(row.persona);
+          const pool = profile?.persona.statusPool ?? [];
+          let status = '';
+          if (profile?.generation === job.microGeneration && pool.length) {
+            const answer = await structured(
+              (await settings.get()).review,
+              'Select one line from statusPool about the partner. Return {"nextMicroStatusZh":"..."} verbatim.',
+              { statusPool: pool },
+              controller.signal,
+            );
+            status = z.object({ nextMicroStatusZh: z.string() }).parse(answer).nextMicroStatusZh;
+          }
+          if (!controller.signal.aborted)
+            await db.finishJob(job, {
+              proposal: {
+                candidates: [],
+                safeIds: [],
+                resolvedIds: [],
+                revision: job.microGeneration,
+                status,
+              },
+            });
+          continue;
+        }
         const msgs = row.messages.filter((m) => m.status === 'final' && m.content.trim());
         const displays = await db.shownHints(job.session);
         const pairs = msgs.flatMap((m, index) => {

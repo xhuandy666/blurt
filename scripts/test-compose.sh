@@ -9,12 +9,14 @@ export VOICEMATE_ACCESS_TOKEN="$(openssl rand -hex 24)"
 touch "$VOICEMATE_ENV_FILE"
 compose=(docker compose --env-file "$VOICEMATE_ENV_FILE" -f "$root/compose.yaml" -p "$project")
 recovered="$project-recovered"
+rollback="$project-rollback"
+candidate_image=${VOICEMATE_IMAGE:-voicemate/local:dev}
 original=("${compose[@]}")
 cleanup() {
   "${compose[@]}" down >/dev/null || true
   "${original[@]}" down -v >/dev/null || true
   docker image rm "blurt/recovery:$project" >/dev/null 2>&1 || true
-  docker volume rm "$recovered" >/dev/null 2>&1 || true
+  docker volume rm "$recovered" "$rollback" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -25,7 +27,39 @@ start() {
 api() {
   curl -fsS -H "Authorization: Bearer $VOICEMATE_ACCESS_TOKEN" -H 'Content-Type: application/json' "$@"
 }
-start
+legacy_data() {
+  api "$base/api/personas/milo/profile" | jq -e '.persona.name=="Before upgrade" and (.memory.notes|index("练习讲故事")!=null)'
+  api "$base/api/sessions/legacy-story" | jq -e '.messages[0].content=="I enjoy stories."'
+  api "$base/api/settings" | jq -e '.review.hasKey'
+}
+if [[ -n ${BLURT_LEGACY_IMAGE:-} ]]; then
+  export VOICEMATE_IMAGE="$BLURT_LEGACY_IMAGE"
+  start
+  api -X PATCH -d '{"persona":{"name":"Before upgrade"},"memory":{"notes":"练习讲故事","revision":0,"through":0}}' "$base/api/personas/milo/profile" >/dev/null
+  api -X PATCH -d '{"review":{"apiKey":"test-only-transient-key"}}' "$base/api/settings" >/dev/null
+  "${compose[@]}" stop app
+  "${compose[@]}" run --rm -T --no-deps --entrypoint node app --input-type=module - <<'NODE'
+import {createRequire} from 'node:module';
+const {createClient}=createRequire('/app/packages/db/package.json')('@libsql/client');
+const db=createClient({url:'file:/app/data/voicemate.db'});
+try {
+  await db.batch([
+    "INSERT INTO sessions(id,persona,model,voice,started,ended,reason) VALUES('legacy-story','milo','fixture','marin',1,5001,'hangup')",
+    "INSERT INTO messages(session,id,ordinal,role,content,status) VALUES('legacy-story','line',0,'user','I enjoy stories.','final')",
+    "INSERT INTO jobs(session,kind,state) VALUES('legacy-story','summary','completed'),('legacy-story','review','completed')"
+  ],'write');
+} finally { db.close(); }
+NODE
+  start
+  legacy_data
+  "${compose[@]}" stop app
+  bash "$root/scripts/data-volume.sh" backup "$("${compose[@]}" ps -a -q app)" "$tmp/before-upgrade"
+  export VOICEMATE_IMAGE="$candidate_image"
+  start --force-recreate
+  legacy_data
+else
+  start
+fi
 curl -fsS "$base/contacts/iris" | grep -qi '<!DOCTYPE html>'
 test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/personas")" = 401
 api -X PATCH -d '{"name":"Upgrade Check"}' "$base/api/personas/milo" >/dev/null
@@ -67,4 +101,12 @@ docker image tag "$saved_image" "$VOICEMATE_IMAGE"
 compose+=(-f "$root/compose.restore.yaml")
 start --force-recreate
 verify_data
+if [[ -n ${BLURT_LEGACY_IMAGE:-} ]]; then
+  "${compose[@]}" stop app
+  bash "$root/scripts/data-volume.sh" restore "$tmp/before-upgrade" "$rollback"
+  test "$(docker image inspect -f '{{.Id}}' "$BLURT_LEGACY_IMAGE")" = "$(cat "$tmp/before-upgrade/image-id")"
+  export BLURT_RESTORE_VOLUME="$rollback" VOICEMATE_IMAGE="$BLURT_LEGACY_IMAGE"
+  start --force-recreate
+  legacy_data
+fi
 echo "Routing, authentication, recreation and image/volume recovery passed."

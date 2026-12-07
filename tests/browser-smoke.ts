@@ -27,7 +27,9 @@ try {
   await page.getByRole('button', { name: '拨给 Milo' }).waitFor();
   assert.equal(await page.getByRole('button', { name: '拨给 Iris' }).count(), 0);
   assert.equal(await page.getByText(/尚未通话|OpenAI Realtime|级联语音/).count(), 0);
+  const socketReady = page.waitForEvent('websocket', (ws) => ws.url().endsWith('/api/call'));
   await page.getByRole('button', { name: /拨给 Milo/ }).click();
+  const socket = await socketReady;
   await f.inbox.take('response.create');
   const frame = await f.inbox.take('input_audio_buffer.append');
   assert.equal(Buffer.from(frame.audio, 'base64').length, 960);
@@ -57,6 +59,10 @@ try {
   await page.getByRole('button', { name: '救生圈' }).click();
   await page.getByText('For me, it was ___.').waitFor();
   await page.getByText('What about you?').waitFor();
+  const playbackFinished = socket.waitForEvent('framesent', ({ payload }) => {
+    const event = JSON.parse(String(payload));
+    return event.type === 'playback.finished' && event.messageId === 'reply-2';
+  });
   f.send({ type: 'response.created', response: { id: 'reply-2' } });
   f.send({
     type: 'response.output_audio.delta',
@@ -74,6 +80,7 @@ try {
   f.send({ type: 'response.done', response: { id: 'reply-2', status: 'completed' } });
   await page.getByText('Good luck with the interview!').waitFor();
   await page.getByText('已静音 · 仍可听见对方').waitFor();
+  await playbackFinished;
   await page.getByRole('button', { name: '取消静音' }).click();
   while (Date.now() < holdUntil) {
     await f.inbox.take('input_audio_buffer.append');
@@ -82,6 +89,7 @@ try {
   await page.getByRole('button', { name: /挂断/ }).click();
   await page.getByRole('button', { name: /再拨一次/ }).waitFor();
   await page.getByRole('heading', { name: '通话复盘' }).waitFor();
+  await page.getByTestId('review-line').filter({ hasText: '已打断或未收齐' }).first().waitFor();
   const userRow = page.getByTestId('review-line').filter({ hasText: 'I have a 面试 tomorrow.' });
   await userRow.getByRole('button', { name: '查看译文' }).click();
   await userRow.getByText('我明天有一场面试。').waitFor();

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS snapshots(session TEXT PRIMARY KEY REFERENCES session
 CREATE TABLE IF NOT EXISTS jobs(session TEXT NOT NULL REFERENCES sessions(id), kind TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, token TEXT, error TEXT,
  PRIMARY KEY(session,kind));
+CREATE TABLE IF NOT EXISTS micro_retries(session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, generation INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(state,kind);
 CREATE TABLE IF NOT EXISTS summaries(session TEXT PRIMARY KEY REFERENCES sessions(id), points TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cards(session TEXT NOT NULL, message TEXT NOT NULL, expression TEXT NOT NULL,
@@ -136,12 +137,19 @@ export function learningStore(client: Client) {
         await run(
           `UPDATE jobs SET state='running',attempts=attempts+1,error=NULL,token=?
         WHERE rowid=(SELECT rowid FROM jobs WHERE state='pending' AND kind=? ORDER BY rowid LIMIT 1)
-        RETURNING session`,
+        RETURNING session,(SELECT generation FROM micro_retries WHERE session=jobs.session AND jobs.kind='summary') AS micro_generation`,
           token,
           kind,
         )
       ).rows[0];
-      return row ? { session: String(row.session), kind, token } : undefined;
+      return row
+        ? {
+            session: String(row.session),
+            kind,
+            token,
+            microGeneration: row.micro_generation == null ? undefined : Number(row.micro_generation),
+          }
+        : undefined;
     },
     finishJob: async (
       job: { session: string; kind: JobKind; token: string },
@@ -202,13 +210,28 @@ export function learningStore(client: Client) {
             ],
           });
       }
-      writes.push({
-        sql: 'UPDATE jobs SET state=?,error=?,token=NULL WHERE session=? AND kind=? AND token=?',
-        args: [result.error ? 'failed' : 'completed', result.error ?? null, ...owner],
-      });
       const tx = await client.transaction('write');
       try {
-        if (result.proposal) await applyProposal(tx, job, result.proposal);
+        let error = result.error;
+        if (result.proposal) {
+          const needsStatus = await applyProposal(tx, job, result.proposal);
+          if (needsStatus) {
+            writes.push({
+              sql: 'INSERT OR REPLACE INTO micro_retries SELECT ?,? WHERE ' + guard,
+              args: [job.session, result.proposal.revision, ...owner],
+            });
+            error = '伙伴近况暂时未更新。';
+          } else {
+            writes.push({
+              sql: 'DELETE FROM micro_retries WHERE session=? AND ' + guard,
+              args: [job.session, ...owner],
+            });
+          }
+        }
+        writes.push({
+          sql: 'UPDATE jobs SET state=?,error=?,token=NULL WHERE session=? AND kind=? AND token=?',
+          args: [error ? 'failed' : 'completed', error ?? null, ...owner],
+        });
         await tx.batch(writes);
         await tx.commit();
       } finally {
@@ -227,7 +250,7 @@ export function learningStore(client: Client) {
       const [snap, jobs, summary, cards, hits] = await client.batch(
         [
           'SELECT value FROM snapshots WHERE session=?',
-          'SELECT kind,state,error FROM jobs WHERE session=?',
+          "SELECT kind,state,error,kind='summary' AND EXISTS(SELECT 1 FROM micro_retries m WHERE m.session=jobs.session) AS partial FROM jobs WHERE session=?",
           'SELECT points,echo FROM summaries LEFT JOIN call_echoes USING(session) WHERE session=?',
           `SELECT c.message AS messageId,c.expression AS nativeExpression,c.explanation,d.details,m.content AS originalText,l.expression AS savedId
            FROM cards c JOIN messages m ON m.session=c.session AND m.id=c.message
@@ -245,6 +268,7 @@ export function learningStore(client: Client) {
           kind: r.kind,
           state: r.state,
           error: r.error,
+          ...(r.partial ? { missing: 'microStatus' } : {}),
         })) as ReviewData['jobs'],
         points: summary!.rows[0] ? (JSON.parse(String(summary!.rows[0].points)) as string[]) : [],
         understoodEchoZh: summary!.rows[0]?.echo == null ? null : String(summary!.rows[0].echo),

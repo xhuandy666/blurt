@@ -6,7 +6,14 @@ import { scope, type Services } from '../packages/shared/src/index.ts';
 // All model traffic in the integration suite terminates on loopback.
 export async function modelFixture(apiKey: string) {
   const requests: { path: string; body: any }[] = [];
-  const controls = { pauseSummary: false, failReview: false, delayFirstSpeech: false };
+  const custom: { answer?: (prompt: string, input: any) => unknown } = {};
+  const controls = {
+    pauseSummary: false,
+    failReview: false,
+    delayFirstSpeech: false,
+    invalidStatus: false,
+    pauseStatus: false,
+  };
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(Buffer.from(c));
@@ -33,10 +40,23 @@ export async function modelFixture(apiKey: string) {
       return;
     }
     const prompt = body.messages[0].content;
+    const override = await custom.answer?.(prompt, JSON.parse(body.messages[1].content));
+    if (override !== undefined) {
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(override) } }] }));
+      return;
+    }
     let answer: unknown;
     if (prompt.includes('understoodEchoZh')) {
       if (controls.pauseSummary) return;
-      answer = { understoodEchoZh: '你说明天有一场面试。', points: ['Interview tomorrow'] };
+      const pool = JSON.parse(body.messages[1].content).statusPool;
+      answer = {
+        understoodEchoZh: '你说明天有一场面试。',
+        points: ['Interview tomorrow'],
+        nextMicroStatusZh: controls.invalidStatus ? 'invalid' : pool?.[0],
+      };
+    } else if (prompt.includes('nextMicroStatusZh')) {
+      if (controls.pauseStatus) return;
+      answer = { nextMicroStatusZh: JSON.parse(body.messages[1].content).statusPool.at(-1) };
     } else if (prompt.includes('nativeExpression')) {
       if (controls.failReview) {
         res.writeHead(503);
@@ -88,6 +108,7 @@ export async function modelFixture(apiKey: string) {
   return {
     services,
     requests,
+    custom,
     controls,
     async close() {
       server.closeAllConnections();

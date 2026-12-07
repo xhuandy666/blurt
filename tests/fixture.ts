@@ -28,7 +28,12 @@ export class Inbox {
     );
   }
 }
-export async function fixture(accessToken = '', apiKey = 'fixture-no-real-key', dbPath?: string) {
+export async function fixture(
+  accessToken = '',
+  apiKey = 'fixture-no-real-key',
+  dbPath?: string,
+  expressionTrial = false,
+) {
   const temp = await mkdtemp(join(tmpdir(), 'voicemate-'));
   const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(upstream, 'listening');
@@ -46,6 +51,7 @@ export async function fixture(accessToken = '', apiKey = 'fixture-no-real-key', 
   const models = await modelFixture(apiKey);
   const handle = await startGateway({
     services: models.services,
+    expressionTrial,
     host: '127.0.0.1',
     port: 0,
     webRoot: 'apps/mobile/dist',

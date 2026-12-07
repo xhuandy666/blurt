@@ -633,14 +633,20 @@ export async function applyProposal(
   }
   // The model selects a persona-owned line, so a private user event cannot become directory copy.
   const pool: string[] = JSON.parse(String(r.body)).statusPool ?? [];
-  if (seq >= Number(r.micro_row))
+  const eligible = pool.length > 0 && seq >= Number(r.micro_row);
+  const valid =
+    pool.includes(proposal.status) &&
+    Array.from(proposal.status).length <= 15 &&
+    !existing.some((m) => m.muted && related(keys(item(m)), [normalized(proposal.status)]));
+  if (eligible)
     await rows(
       tx,
       'UPDATE partner_state SET micro=?,micro_row=? WHERE persona=?',
-      pool.includes(proposal.status) ? proposal.status : null,
+      valid ? proposal.status : null,
       seq,
       id,
     );
   if (changed || proposal.resolvedIds.length)
     await rows(tx, 'UPDATE partner_state SET revision=revision+1 WHERE persona=?', id);
+  return eligible && !valid;
 }

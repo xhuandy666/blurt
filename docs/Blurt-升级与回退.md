@@ -44,10 +44,10 @@ docker compose -f compose.yaml -f compose.restore.yaml up -d --no-build --pull n
 
 | 场景 | 操作和通过条件 |
 | --- | --- |
-| Linux amd64 与 arm64 | 在对应 runner 上构建本地镜像，执行 `bash scripts/test-compose.sh`。该脚本使用临时项目与合成数据，分别核对原卷重建、新卷恢复后的 Milo 资料、翻篇状态、收藏词及加密设置可读。记录提交、平台和镜像 ID。 |
+| Linux amd64 与 arm64 | 在对应 runner 上构建本地镜像，执行 `bash scripts/test-compose.sh`。候选流水线还从旧 Demo 提交 `2b285b3` 构建镜像，通过 `BLURT_LEGACY_IMAGE` 传给脚本。在临时卷写入合成旧资料、通话和密钥，经过升级、新版整卷恢复、旧镜像配旧卷回退三步，逐步核对数据。记录提交、平台和镜像 ID。 |
 | 浏览器、Android、iPhone | 执行现有协议和浏览器回归。分别在真机已授权和首次授权时试音，记录点击到实际首音的时间、输出路由与是否听到。已有授权、正常网络下以 3 秒为目标。实际通话期间发起试音应提示占用。 |
 | 通话中断与删除 | 用合成台词检查切后台、系统来电、断网重拨、网关重启和同时挂断。对比原话顺序及未收齐标记，重拨有独立会话。删除前后分别看最近通话、伙伴记忆、表达原句和 Markdown 导出，验证已翻篇、手改及多来源记忆，重复删除与迟到任务应无残留。 |
 | Android 覆盖与 iOS 安装 | 检查 PWA 名称、原生显示名为 Blurt。Android 使用新 `Blurt-arm64.apk` 和原发布证书覆盖旧包，保留连接设置。iOS 使用原团队和可升级的标识重签 `Blurt-unsigned.ipa` 后真机拨号。两个原生工程默认包标识均为 `dev.voicemate.app`。 |
 | 放行 | 记录提交、包版本、机型、OS、网络、耳机或外放、模型及 Prompt 版本。仅记录合成台词或经同意的观察。遇到跨伙伴隐私串入、已翻篇话题复活或升级丢数据，停止放行并保存现场，按上节恢复。 |
 
-本阶段手动触发候选流水线只构建和验证。发布由版本标签触发。私钥、部署口令和真实卷留在部署环境。
+手动运行候选流水线可下载 APK、未签名 IPA 和两种架构的网关镜像。选择与 Docker 宿主匹配的 `image-amd64` 或 `image-arm64` 工件，解压后用 `docker load -i amd64.tar.gz` 或 `docker load -i arm64.tar.gz` 导入，再用候选提交中的 Compose 文件和独立项目名启动。镜像的本地标签为 `voicemate/local:dev`。发布由版本标签触发。私钥、部署口令和真实卷留在部署环境。

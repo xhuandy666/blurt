@@ -338,7 +338,16 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
       {(!summary || summary.state !== 'completed' || !!data?.understoodEchoZh) && (
         <View style={[s.card, { borderLeftWidth: 3, borderLeftColor: color.green }]}>
           <Text style={s.headline}>{name} 听懂了</Text>
-          {summary?.state === 'failed' ? (
+          {summary?.missing === 'microStatus' ? (
+            <>
+              {!!data?.understoodEchoZh && <Txt>{data.understoodEchoZh}</Txt>}
+              {summary.state === 'failed' ? (
+                <Act label="重试伙伴近况" onPress={() => void retry('summary')} />
+              ) : (
+                <Txt small>正在更新伙伴近况…</Txt>
+              )}
+            </>
+          ) : summary?.state === 'failed' ? (
             <>
               <Txt small>这通电话的回响暂时没生成出来。</Txt>
               <Act label="重试回响" onPress={() => void retry('summary')} />

@@ -99,6 +99,7 @@ export async function deleteSession(db: Client, id: string) {
       'cards',
       'call_echoes',
       'summaries',
+      'micro_retries',
       'jobs',
       'call_outcomes',
       'call_presence',
