@@ -51,7 +51,7 @@ function realtimeConfig() {
   return {
     apiKey: env.OPENAI_API_KEY || '',
     model: env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1',
-    voice: env.OPENAI_REALTIME_VOICE || 'marin',
+    voice: env.OPENAI_REALTIME_VOICE || 'cedar',
     transcription: env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe',
     instructions: roommate.instructions,
   };

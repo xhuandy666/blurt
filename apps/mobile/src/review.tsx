@@ -97,7 +97,16 @@ function Row({
     <View
       ref={register}
       collapsable={false}
-      style={[s.card, highlighted && { borderColor: '#B87324' }]}
+      style={[
+        s.card,
+        {
+          alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+          maxWidth: '94%',
+          minWidth: '52%',
+          backgroundColor: msg.role === 'user' ? color.soft : color.card,
+        },
+        highlighted && { borderColor: '#B87324' },
+      ]}
       testID="review-line"
     >
       <Txt small>{msg.role === 'user' ? '我' : name}</Txt>
@@ -415,7 +424,7 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
       ))}
       {review?.state === 'failed' ? (
         <View style={s.row}>
-          <Txt small>表达卡暂时没生成出来。</Txt>
+          <Txt small>{review.error || '表达卡暂时没生成出来。'}</Txt>
           <Act label="重试表达卡" onPress={() => void retry('review')} />
         </View>
       ) : review?.state === 'completed' ? (

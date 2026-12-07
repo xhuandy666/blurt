@@ -677,7 +677,7 @@ export async function startGateway(options: Options) {
                   type: 'lifeline.error',
                   requestId: e.requestId,
                   turnId: e.turnId,
-                  message: '暂时没想出参考句，直接夹中文说也可以。',
+                  message: '参考句暂时没准备好。',
                 });
             })
             .finally(() => {

@@ -53,7 +53,7 @@ pnpm build
 pnpm start
 ```
 
-1. 在根目录的 `.env` 填入有 Realtime 调用权限和可用额度的 `OPENAI_API_KEY`。密钥仅由服务端读取，已排除在 Git 之外。默认实时模型为 `gpt-realtime-2.1`，音色为 `marin`，输入转写为 `gpt-transcribe`。可在同一文件更换为账户可用的对应模型。[Realtime 会话配置](https://developers.openai.com/api/docs/guides/realtime-conversations) · [转写参数](https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create)
+1. 在根目录的 `.env` 填入有 Realtime 调用权限和可用额度的 `OPENAI_API_KEY`。密钥仅由服务端读取，已排除在 Git 之外。默认实时模型为 `gpt-realtime-2.1`，Milo 的默认音色为 `cedar`，输入转写为 `gpt-transcribe`。可在同一文件更换为账户可用的对应模型。[Realtime 会话配置](https://developers.openai.com/api/docs/guides/realtime-conversations) · [转写参数](https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create)
 2. 在浏览器打开本机通话页，允许麦克风，点「拨给 Milo」。保存密钥或更换模型后刷新页面，下次拨号会读取新配置。监听地址、端口和访问口令在启动时读取。[打开本机通话页](http://127.0.0.1:8787)
 3. 听到问候后试说 “I have a 面试 tomorrow.”，等对方回应时插一句 “Actually, it’s on Friday.”。确认能听到新回复、旧声音停止、双方原话出现。再切换字幕、静音和挂断。调试时先戴耳机，再用外放重复一轮。
 

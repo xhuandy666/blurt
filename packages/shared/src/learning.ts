@@ -4,10 +4,9 @@ import { z } from 'zod';
 export const mode = z.enum(['native', 'cascade']);
 export const pace = z.enum(['relaxed', 'natural']);
 export type Pace = z.infer<typeof pace>;
-export const realtimePacing = {
-  relaxed: { silence_duration_ms: 880, prefix_padding_ms: 320, threshold: 0.5 },
-  natural: { silence_duration_ms: 480, prefix_padding_ms: 300, threshold: 0.52 },
-} as const;
+// Pace changes how the partner speaks. Both modes recognize the end of a turn at the demo cadence.
+const demoVad = { silence_duration_ms: 410, prefix_padding_ms: 300, threshold: 0.5 } as const;
+export const realtimePacing = { relaxed: demoVad, natural: demoVad } as const;
 export const speechProvider = z.enum(['openai', 'edge']);
 export const voiceName = z.string().regex(/^[a-zA-Z0-9-]{1,80}$/);
 export const directoryGroup = z.enum(['日常闲聊', '兴趣同好', '实用演练']);

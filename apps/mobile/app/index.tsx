@@ -188,6 +188,51 @@ export default function Home() {
             </View>
             {visible.map((p) => {
               const picked = wide && active?.id === p.id;
+              if (!wide && !needle && visible.length === 1 && pictures[p.portraitId ?? p.id])
+                return (
+                  <View key={p.id} style={d.feature}>
+                    <Image
+                      accessible={false}
+                      source={pictures[p.portraitId ?? p.id]}
+                      style={d.featurePortrait}
+                      resizeMode="cover"
+                    />
+                    <View style={d.featureBody}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={p.name + ' 的个人信息'}
+                        style={({ pressed }) => [d.featureIdentity, { opacity: pressed ? 0.75 : 1 }]}
+                        onPress={() => profile(p.id)}
+                      >
+                        <Text style={d.featureRole}>{p.relationship}</Text>
+                        <Text numberOfLines={2} style={d.featureName}>
+                          {p.name}
+                        </Text>
+                        {!!p.microStatus && (
+                          <Text numberOfLines={2} style={d.featureStatus}>
+                            {p.microStatus}
+                          </Text>
+                        )}
+                      </Pressable>
+                      <View style={d.featureActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={'拨给 ' + p.name}
+                          style={({ pressed }) => [d.callPill, { opacity: pressed ? 0.8 : 1 }]}
+                          onPress={() => a.dial(p, p.mode, { entryPoint: 'contacts' })}
+                        >
+                          <Icon name="phone" size={16} tint={color.green} />
+                          <Text style={d.callLabel}>语音通话</Text>
+                        </Pressable>
+                        <IconAction
+                          label={'递个话头给 ' + p.name}
+                          icon="edit-3"
+                          onPress={() => setTopic(p)}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                );
               return (
                 <View key={p.id} style={[d.contact, picked && d.chosen]}>
                   <Pressable
@@ -218,10 +263,16 @@ export default function Home() {
               );
             })}
             {!needle && contacts.length === 1 && contacts[0].id === 'milo' && !contacts[0].met && (
-              <View style={s.card}>
-                <Txt small>不用准备话题，想不起词直接夹中文，聊两句就能挂。</Txt>
-                <Act label="去街角逛逛" onPress={() => setTab('corner')} />
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="去街角逛逛"
+                onPress={() => setTab('corner')}
+                style={({ pressed }) => [d.cornerLink, pressed && { backgroundColor: color.soft }]}
+              >
+                <Icon name="compass" size={19} tint={color.green} />
+                <Text style={d.cornerLabel}>去街角逛逛</Text>
+                <Icon name="chevron-right" size={16} tint={color.muted} />
+              </Pressable>
             )}
             {!visible.length && (
               <View style={d.empty}>
@@ -352,7 +403,7 @@ const d = StyleSheet.create({
   },
   wordmark: { fontFamily: serif, color: color.ink, fontSize: 26, letterSpacing: -0.9 },
   heading: { marginBottom: 2 },
-  title: { color: color.ink, fontWeight: '600', letterSpacing: -1.4 },
+  title: { color: color.ink, fontWeight: '600', letterSpacing: -1.4, fontFamily: serif },
   tabs: {
     flexDirection: 'row',
     padding: 4,
@@ -404,6 +455,48 @@ const d = StyleSheet.create({
     minHeight: 82,
     gap: 8,
   },
+  feature: {
+    backgroundColor: '#254837',
+    borderRadius: 22,
+    flexDirection: 'row',
+    overflow: 'hidden',
+    minHeight: 186,
+  },
+  featurePortrait: { width: '35%', alignSelf: 'stretch', height: '100%' },
+  featureBody: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 14,
+    paddingHorizontal: 13,
+    justifyContent: 'space-between',
+    gap: 7,
+  },
+  featureIdentity: { gap: 3, paddingVertical: 2 },
+  featureRole: { fontSize: 12, lineHeight: 17, color: '#C7DDCA' },
+  featureName: { color: '#FFFFF7', fontFamily: serif, fontSize: 33, lineHeight: 39 },
+  featureStatus: { fontSize: 13, lineHeight: 19, color: '#E3EBDC' },
+  featureActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 },
+  callPill: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    backgroundColor: '#F2F6E8',
+    borderRadius: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  callLabel: { fontSize: 13, fontWeight: '600', color: color.green },
+  cornerLink: {
+    flexDirection: 'row',
+    gap: 14,
+    alignItems: 'center',
+    minHeight: 56,
+    paddingHorizontal: 12,
+    marginTop: 8,
+    borderBottomWidth: 1,
+    borderColor: color.line,
+  },
+  cornerLabel: { flex: 1, color: color.ink, fontSize: 15 },
   chosen: { backgroundColor: '#e5ede2' },
   contactMain: { flexDirection: 'row', alignItems: 'center', gap: 15, flex: 1, paddingVertical: 10 },
   contactName: { fontSize: 23, color: color.ink, fontFamily: serif },

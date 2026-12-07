@@ -43,11 +43,26 @@ try {
   const cut = await f.inbox.take('conversation.item.truncate');
   assert.ok(cut.audio_end_ms < 3000);
   f.send({
+    type: 'conversation.item.input_audio_transcription.delta',
+    item_id: 'user-1',
+    delta: 'I have a',
+  });
+  const caption = page.getByTestId('call-caption').filter({ hasText: 'I have a' });
+  await caption.waitFor();
+  const streamingBubble = await caption.elementHandle();
+  f.send({
     type: 'conversation.item.input_audio_transcription.completed',
     item_id: 'user-1',
     transcript: 'I have a 面试 tomorrow.',
   });
   await page.getByText('I have a 面试 tomorrow.').waitFor();
+  assert.ok(
+    await streamingBubble!.evaluate((el) => el.isConnected && el.textContent?.includes('面试 tomorrow.')),
+  );
+  await page.setViewportSize({ width: 320, height: 568 });
+  const hangup = await page.getByRole('button', { name: '挂断' }).boundingBox();
+  assert.ok(hangup && hangup.x >= 0 && hangup.x + hangup.width <= 320 && hangup.y + hangup.height <= 568);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '只看对方' }).click();
   assert.equal(await page.getByText('I have a 面试 tomorrow.').count(), 0);
   await page.getByRole('button', { name: '盲听' }).click();

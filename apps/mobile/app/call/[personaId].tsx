@@ -1,9 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Text, View, Pressable, StyleSheet } from 'react-native';
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  Linking,
+  Platform,
+  ScrollView,
+  Text,
+  View,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, type Connection } from '../../src/connection';
 import { useVoice } from '../../src/state';
-import { Page, Txt, Act, Avatar, Title, Icon, color, s, type IconName } from '../../src/ui';
+import { Page, Txt, Act, Avatar, Title, Icon, color, s, serif, type IconName } from '../../src/ui';
 
 function Control({
   icon,
@@ -34,6 +46,93 @@ function Control({
       </View>
       <Txt small>{label}</Txt>
     </Pressable>
+  );
+}
+
+type Caption = { messageId: string; role: string; text: string; final: boolean; interrupted?: boolean };
+
+const Bubble = React.memo(function Bubble({
+  line,
+  name,
+  animate,
+  ended,
+}: {
+  line: Caption;
+  name: string;
+  animate: boolean;
+  ended: boolean;
+}) {
+  const progress = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!animate) {
+      progress.setValue(1);
+      return;
+    }
+    progress.setValue(0);
+    const entry = Animated.timing(progress, {
+      toValue: 1,
+      duration: 160,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== 'web',
+    });
+    entry.start();
+    return () => entry.stop();
+  }, [progress, animate]);
+  const own = line.role === 'user';
+  return (
+    <Animated.View
+      testID="call-caption"
+      style={[
+        styles.message,
+        own ? styles.outgoing : styles.incoming,
+        {
+          opacity: progress,
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [5, 0] }) }],
+        },
+      ]}
+    >
+      <Text style={[styles.speaker, own && styles.ownSpeaker]}>{own ? '我' : name}</Text>
+      <Text style={[styles.words, own && styles.ownWords]}>{line.text.trim() || '（未收齐）'}</Text>
+      {ended && !!line.text.trim() && (!line.final || line.interrupted) && <Txt small>未收齐</Txt>}
+    </Animated.View>
+  );
+});
+
+function Captions({ lines, name, ended }: { lines: Caption[]; name: string; ended: boolean }) {
+  const scroll = useRef<ScrollView>(null),
+    follow = useRef(true);
+  const [motion, setMotion] = useState(false);
+  const { height } = useWindowDimensions();
+  useEffect(() => {
+    let alive = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then((v) => {
+      if (alive) setMotion(!v);
+    });
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (v) => setMotion(!v));
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  return (
+    <ScrollView
+      ref={scroll}
+      testID="call-captions"
+      nestedScrollEnabled
+      style={{ height: Math.max(140, Math.min(315, height * 0.31)), flexGrow: 0 }}
+      contentContainerStyle={styles.captions}
+      onContentSizeChange={() => {
+        if (follow.current) scroll.current?.scrollToEnd({ animated: false });
+      }}
+      onScroll={({ nativeEvent: e }) => {
+        follow.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 36;
+      }}
+      scrollEventThrottle={32}
+    >
+      {lines.map((line) => (
+        <Bubble key={line.messageId} line={line} name={name} animate={motion} ended={ended} />
+      ))}
+    </ScrollView>
   );
 }
 
@@ -138,9 +237,9 @@ export default function CallPage() {
     );
   const duration = a.started ? Math.max(0, Math.floor((now - a.started) / 1000)) : 0;
   const recovered = a.localReview?.partner?.id === p.id ? a.localReview : undefined;
-  const visible = (active ? a.lines : (recovered?.lines ?? []))
-    .filter((l) => (l.text || l.interrupted) && (sub === 0 || l.role === 'assistant'))
-    .slice(-3);
+  const visible = (active ? a.lines : (recovered?.lines ?? [])).filter(
+    (l) => (l.text.trim() || l.interrupted) && (sub === 0 || l.role === 'assistant'),
+  );
   const peekable = active && sub === 2 && !!latest;
   const status = !active
     ? a.callError
@@ -152,7 +251,7 @@ export default function CallPage() {
         ? '已静音 · 仍可听见对方'
         : a.phase === 'speaking'
           ? p.name + ' 正在说…'
-          : '正在听你慢慢说…';
+          : '正在听你说话';
   const strength =
     !active || a.muted
       ? 0
@@ -173,9 +272,40 @@ export default function CallPage() {
     }
   }
   return (
-    <Page fill>
+    <Page
+      fill
+      footer={
+        active ? (
+          <View style={styles.dock}>
+            <View style={styles.controls}>
+              <Control
+                label={a.muted ? '取消静音' : '静音'}
+                icon={a.muted ? 'mic-off' : 'mic'}
+                onPress={a.toggleMute}
+                selected={a.muted}
+              />
+              <Control
+                label="救生圈"
+                icon="life-buoy"
+                selected={a.helpBusy || !!a.hints.length}
+                disabled={!a.started || a.helpBusy}
+                onPress={a.help}
+              />
+              <Control
+                label={routeLabel}
+                icon={route === 'headset' ? 'headphones' : 'volume-2'}
+                disabled={!a.started || route === 'system' || route === 'headset'}
+                onPress={() => void changeRoute()}
+              />
+              <Control label="挂断" icon="phone-off" end onPress={a.hangup} />
+            </View>
+            {!!routeError && <Txt small>{routeError}</Txt>}
+          </View>
+        ) : undefined
+      }
+    >
       <View style={s.between}>
-        <Text style={s.small}>
+        <Text style={styles.clock}>
           {String(Math.floor(duration / 60)).padStart(2, '0')}:{String(duration % 60).padStart(2, '0')}
         </Text>
         <View style={styles.captionGroup}>
@@ -205,10 +335,12 @@ export default function CallPage() {
           style={[styles.ring, { transform: [{ scale: 1 + strength }] }]}
         >
           <View style={styles.innerRing}>
-            <Avatar id={p.portraitId ?? p.id} name={p.name} size={108} />
+            <Avatar id={p.portraitId ?? p.id} name={p.name} size={96} />
           </View>
         </Pressable>
-        <Title>{p.name}</Title>
+        <Text accessibilityRole="header" style={styles.name}>
+          {p.name}
+        </Text>
         <Text accessibilityLiveRegion="polite" style={s.small}>
           {status}
         </Text>
@@ -223,19 +355,8 @@ export default function CallPage() {
           connection={a.connection}
         />
       )}
-      {sub !== 2 && (active || !!a.callError) && visible.length > 0 && (
-        <View style={styles.captions}>
-          {visible.map((line) => (
-            <View
-              key={line.messageId}
-              style={{ alignSelf: line.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '92%' }}
-            >
-              <Txt small>{line.role === 'user' ? '我' : p.name}</Txt>
-              <Txt>{line.text || '（未收齐）'}</Txt>
-              {!active && (!line.final || line.interrupted) && <Txt small>未收齐</Txt>}
-            </View>
-          ))}
-        </View>
+      {sub !== 2 && (active || !!a.callError) && (
+        <Captions key={a.lastSession + '/' + sub} lines={visible} name={p.name} ended={!active} />
       )}
       {active && (skeleton || a.hints.length > 0 || !!a.helpError) && (
         <View style={s.card}>
@@ -279,35 +400,7 @@ export default function CallPage() {
           )}
         </View>
       )}
-      {active ? (
-        <View style={{ marginTop: 'auto', gap: 12 }}>
-          <View style={styles.controls}>
-            <Control
-              label={a.muted ? '取消静音' : '静音'}
-              icon={a.muted ? 'mic-off' : 'mic'}
-              onPress={a.toggleMute}
-              selected={a.muted}
-            />
-            <Control
-              label="救生圈"
-              icon="life-buoy"
-              selected
-              disabled={!a.started || a.helpBusy}
-              onPress={a.help}
-            />
-            <Control
-              label={routeLabel}
-              icon={route === 'headset' ? 'headphones' : 'volume-2'}
-              disabled={!a.started || route === 'system' || route === 'headset'}
-              onPress={() => void changeRoute()}
-            />
-          </View>
-          {!!routeError && <Txt small>{routeError}</Txt>}
-          <View style={{ alignItems: 'center' }}>
-            <Control label="挂断" icon="phone-off" end onPress={a.hangup} />
-          </View>
-        </View>
-      ) : (
+      {!active && (
         <>
           {!!a.callError && <Text style={s.notice}>{a.callError}</Text>}
           {!!a.callError && !!recovered?.lines.length && <Txt small>已收到的原话可以在复盘里查看。</Txt>}
@@ -337,8 +430,10 @@ export default function CallPage() {
   );
 }
 const styles = StyleSheet.create({
-  stage: { alignItems: 'center', gap: 8, paddingVertical: 16 },
-  ring: { padding: 8, borderRadius: 90, borderWidth: 1, borderColor: color.line },
+  clock: { color: color.muted, fontSize: 14, fontVariant: ['tabular-nums'], letterSpacing: 1 },
+  name: { fontFamily: serif, color: color.ink, fontSize: 38, lineHeight: 44, letterSpacing: -1.3 },
+  stage: { alignItems: 'center', gap: 5, paddingVertical: 12 },
+  ring: { backgroundColor: '#EEF1E7', padding: 8, borderRadius: 90, borderWidth: 1, borderColor: color.line },
   innerRing: { padding: 6, borderRadius: 78, borderWidth: 1, borderColor: '#B5CABE' },
   captionGroup: { flexDirection: 'row', alignItems: 'center', borderRadius: 24, backgroundColor: color.card },
   captionButton: {
@@ -349,8 +444,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     borderRadius: 24,
   },
-  captions: { gap: 10, minHeight: 46 },
-  controls: { flexDirection: 'row', justifyContent: 'space-evenly', alignItems: 'flex-start', marginTop: 12 },
+  captions: { gap: 10, justifyContent: 'flex-end', flexGrow: 1, paddingHorizontal: 2, paddingVertical: 5 },
+  message: {
+    flexShrink: 0,
+    maxWidth: '88%',
+    minWidth: 54,
+    paddingVertical: 9,
+    paddingHorizontal: 15,
+    borderRadius: 19,
+    gap: 2,
+  },
+  incoming: {
+    alignSelf: 'flex-start',
+    backgroundColor: color.card,
+    borderWidth: 1,
+    borderColor: color.line,
+    borderBottomLeftRadius: 5,
+  },
+  outgoing: { alignSelf: 'flex-end', backgroundColor: color.green, borderBottomRightRadius: 5 },
+  speaker: { color: color.muted, fontSize: 11, lineHeight: 16, fontWeight: '600' },
+  ownSpeaker: { color: '#CDDED1', textAlign: 'right' },
+  words: {
+    color: color.ink,
+    fontSize: 17,
+    lineHeight: 25,
+    ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }),
+  },
+  ownWords: { color: '#FAFAF4' },
+  dock: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 640,
+    backgroundColor: color.paper,
+    borderTopWidth: 1,
+    borderColor: color.line,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+  },
+  controls: { flexDirection: 'row', justifyContent: 'space-evenly', alignItems: 'flex-start' },
   control: { alignItems: 'center', gap: 5, minWidth: 52, maxWidth: 110 },
   circle: {
     width: 50,
@@ -360,7 +491,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: color.card,
   },
-  hangup: { width: 64, height: 64, borderRadius: 32, backgroundColor: color.red },
+  hangup: { width: 50, height: 50, borderRadius: 25, backgroundColor: color.red },
   skeleton: { width: '78%', height: 14, borderRadius: 7, backgroundColor: color.line },
   english: { color: color.ink, fontSize: 17, lineHeight: 25, fontWeight: '500' },
   slot: { backgroundColor: color.soft, color: color.green, fontWeight: '700' },

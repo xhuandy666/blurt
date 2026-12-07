@@ -252,6 +252,33 @@ export function partnerStore(client: Client) {
       }
       await rows(tx, "INSERT INTO blurt_migrations VALUES('corner-v1')");
     });
+    await atomic(client, 'write', async (tx) => {
+      if ((await rows(tx, "SELECT 1 FROM blurt_migrations WHERE name='portrait-voices-v2'")).length) return;
+      for (const seed of seeds) {
+        // Only original demo partners predate portraitId. A legacy custom contact may share a new seed's id.
+        const portrait =
+          "coalesce(json_extract(body,'$.portraitId'), CASE WHEN id IN ('milo','iris','leo') THEN id END)=?";
+        const previous = seed.id === 'milo' ? 'marin' : seed.id === 'tom' ? 'cedar' : undefined;
+        if (previous && previous !== seed.voice)
+          await rows(
+            tx,
+            `UPDATE personas SET body=json_set(body,'$.voice',?)
+            WHERE ${portrait} AND json_extract(body,'$.voice')=?`,
+            seed.voice,
+            seed.id,
+            previous,
+          );
+        if (seed.edgeVoice !== 'en-US-JennyNeural')
+          await rows(
+            tx,
+            `UPDATE personas SET body=json_set(body,'$.edgeVoice',?)
+            WHERE ${portrait} AND json_extract(body,'$.edgeVoice')='en-US-JennyNeural'`,
+            seed.edgeVoice,
+            seed.id,
+          );
+      }
+      await rows(tx, "INSERT INTO blurt_migrations VALUES('portrait-voices-v2')");
+    });
   }
   async function list(all = false, lastCall = false) {
     return (

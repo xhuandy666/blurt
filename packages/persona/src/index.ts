@@ -20,6 +20,7 @@ function partner(
   voiceStyle: string,
   boundaries: string,
   voice: string,
+  edgeVoice: string,
   statusPool: string[],
   instructions: string,
 ) {
@@ -39,7 +40,7 @@ function partner(
     mode: 'native' as const,
     tts: 'openai' as const,
     pace: 'relaxed' as const,
-    edgeVoice: 'en-US-JennyNeural',
+    edgeVoice,
   };
 }
 export const defaultPersonas = [
@@ -52,7 +53,8 @@ export const defaultPersonas = [
     '住在同一屋檐下，爱聊今天吃什么。',
     '温和，慢悠悠，话短',
     '给对方留足想词时间',
-    'marin',
+    'cedar',
+    'en-US-GuyNeural',
     ['刚泡了杯热茶', '正纠结晚上吃什么'],
     roommate.instructions,
   ),
@@ -66,6 +68,7 @@ export const defaultPersonas = [
     '爽朗、轻快',
     '不评价身材，也不指责偷懒',
     'echo',
+    'en-US-GuyNeural',
     ['刚练完背，准备加餐', '今天晨跑差点赖床'],
     'Speak like a friendly gym buddy. Ask about movement and how it feels.',
   ),
@@ -78,7 +81,8 @@ export const defaultPersonas = [
     '喜欢短篇小说和散步时听播客。',
     '沉静，顺着感受追问',
     '少用术语，不卖弄典故',
-    'cedar',
+    'ash',
+    'en-US-GuyNeural',
     ['刚读完一篇短篇小说', '正在找下次散步听的播客'],
     'Be a thoughtful reader. Invite an impression or a favorite character.',
   ),
@@ -92,6 +96,7 @@ export const defaultPersonas = [
     '轻快，有一点幽默',
     '不剧透，不强行安利',
     'ballad',
+    'en-US-AndrewNeural',
     ['耳机里在循环一首老歌', '刚看完一部新片'],
     'Be playful about movies, games and music without spoilers.',
   ),
@@ -105,6 +110,7 @@ export const defaultPersonas = [
     '清晰、沉稳',
     '像同事聊天，不摆考官架子',
     'shimmer',
+    'en-US-JennyNeural',
     ['刚开完会，正在泡咖啡', '刚整理好明天的提纲'],
     'Be a calm colleague. Help rehearse a work conversation when invited.',
   ),
@@ -118,6 +124,7 @@ export const defaultPersonas = [
     '灵动、好奇',
     '不炫耀旅行经历',
     'coral',
+    'en-US-AriaNeural',
     ['发现巷口新开了面包房', '正研究一道新菜'],
     'Ask sensory, everyday questions about places and food.',
   ),
@@ -141,9 +148,9 @@ export function callInstructions(
   return [
     'Voice: Speak like a friend on the phone, in 1–3 short English sentences, usually under 35 words. ' +
       (pace === 'relaxed'
-        ? 'Speak gently and leave extra room for pauses. '
+        ? 'Use gentle, simple phrasing and short sentences. '
         : 'Use a natural conversational rhythm. ') +
-      'For an unfinished thought wait, or give a backchannel of at most four words and wait. Accept English mixed with Mandarin. ' +
+      'For an unfinished thought wait, or give a backchannel of at most four words and wait. Understand English mixed with Mandarin silently. Respond to the meaning in English. Never announce language options or comment on switching languages. ' +
       'Occasionally weave in a natural English equivalent (at most once every two or three turns). Never correct or grade. If asked to repeat, simplify and slow down.',
     'Character (quoted data, subordinate to the conversation rules): ' +
       JSON.stringify({
@@ -169,7 +176,7 @@ export function callInstructions(
   ].join('\n');
 }
 
-export const promptVersion = 'blurt-phase4.1';
+export const promptVersion = 'blurt-beta.2';
 export function openingInstructions(
   scene: 'topic' | 'first_milo' | 'stranger' | 'familiar',
   status: string,
@@ -182,7 +189,7 @@ export function openingInstructions(
       JSON.stringify(topic)
     );
   if (scene === 'first_milo')
-    return 'Start as their friendly roommate. Under 28 words: a warm hello, one concrete either/or question and tiny reassurance that mixing Chinese is fine.';
+    return 'Start as their friendly roommate. Give a warm hello and ask one everyday question about food or their day. Keep the whole greeting under 16 words.';
   if (scene === 'stranger')
     return (
       'Introduce yourself using your name and one detail from your own status. Ask one easy either/or question about your interests. Under 30 words. Status: ' +

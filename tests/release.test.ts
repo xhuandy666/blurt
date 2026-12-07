@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { openStore } from '../packages/db/src/index.ts';
+import { defaultPersonas } from '../packages/persona/src/index.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +109,10 @@ test('slow and natural pace, mixed speech, unfinished thought and a blank lifeli
     );
     assert.match(c.config.instructions, /unfinished thought wait/);
     assert.match(c.config.instructions, /mixed with Mandarin/);
+    assert.doesNotMatch(c.opening.split('\n').at(-1), /Chinese|Mandarin|mixing|bilingual/i);
+    assert.equal(c.config.audio.input.turn_detection.silence_duration_ms, 410);
+    assert.equal(c.config.audio.input.turn_detection.prefix_padding_ms, 300);
+    assert.equal(c.config.audio.input.turn_detection.threshold, 0.5);
     f.send({ type: 'input_audio_buffer.speech_started', item_id: 'turn' });
     f.send({
       type: 'conversation.item.input_audio_transcription.delta',
@@ -130,6 +137,62 @@ test('slow and natural pace, mixed speech, unfinished thought and a blank lifeli
     await hangup(c);
     assert.equal((await f.handle.db.read(c.id))?.messages[0].content, 'My boss is 太卷了 today.');
   }
+});
+
+test('existing default voices follow their portraits once and preserve customized voices', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'blurt-voice-'));
+  const path = join(dir, 'db');
+  const db = await openStore(path);
+  try {
+    await db.seed(defaultPersonas);
+    const old = new DatabaseSync(path);
+    try {
+      old.exec(`DELETE FROM blurt_migrations WHERE name='portrait-voices-v2';
+        UPDATE personas SET body=json_set(body,'$.voice','marin','$.edgeVoice','en-US-JennyNeural') WHERE id='milo';
+        UPDATE personas SET body=json_set(body,'$.voice','echo') WHERE id='tom';`);
+    } finally {
+      old.close();
+    }
+    await db.seed(defaultPersonas);
+    assert.equal((await db.persona('milo'))?.voice, 'cedar');
+    assert.equal((await db.persona('milo'))?.edgeVoice, defaultPersonas[0].edgeVoice);
+    assert.equal((await db.persona('tom'))?.voice, 'echo');
+    await db.patchPersona('milo', { voice: 'marin' });
+    await db.seed(defaultPersonas);
+    assert.equal((await db.persona('milo'))?.voice, 'marin');
+  } finally {
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('expression cards keep valid turns, tolerate duplicate nominations and repair a malformed response once', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const candidate = {
+    messageId: 'source',
+    category: 'gap_fill',
+    focusPhrase: 'interview',
+    nativeExpression: 'I have an interview tomorrow.',
+    explanation: '说到面试时可以用 interview。',
+    genericContextZh: '谈到面试安排',
+    genericContextEn: 'discussing an interview',
+  };
+  let requests = 0;
+  f.models.custom.answer = (prompt) => {
+    if (!prompt.includes('nativeExpression')) return;
+    requests++;
+    if (requests === 1) return { cards: [{ ...candidate, messageId: 'unknown' }] };
+    return { cards: [null, { ...candidate, focusPhrase: 'nonexistent' }, candidate, candidate] };
+  };
+  await begin(f, 'milo', 'repair');
+  await words(f, 'repair', 'I have a 面试 tomorrow.', 'source');
+  await settle(f, 'repair', true);
+  const result = await review(f, 'repair');
+  assert.equal(requests, 2);
+  assert.equal(result.cards.length, 1);
+  assert.equal(result.cards[0].messageId, 'source');
+  assert.equal(result.cards[0].originalText, 'I have a 面试 tomorrow.');
 });
 
 test('Andy to Tom passes only generic language to both upstream prompts and credits actual user speech', async (t) => {
