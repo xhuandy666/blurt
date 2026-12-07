@@ -1,7 +1,17 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { randomUUID } from 'node:crypto';
-import { contactEdit, personaFields, settingsPatch, jobKind, type CallSnapshot } from '@voicemate/shared';
+import {
+  contactEdit,
+  personaFields,
+  settingsPatch,
+  jobKind,
+  memoryChange,
+  relationChange,
+  voiceName,
+  type Persona,
+  type CallSnapshot,
+} from '@voicemate/shared';
 import type { Store } from '@voicemate/db';
 import type { SettingsStore } from './settings.ts';
 import type { LearningService } from './learning.ts';
@@ -13,6 +23,7 @@ export function apiRoutes(
   authorize: (token: string, host: string) => boolean,
   endCall: (id: string) => Promise<void>,
   flushPeek: (id: string, message: string) => Promise<void> | undefined,
+  sample: (p: Persona, voice: string, signal: AbortSignal) => Promise<Buffer>,
 ) {
   const api = new Hono();
   const tickets = new Map<string, number>();
@@ -49,9 +60,13 @@ export function apiRoutes(
     await settings.patch(p.data);
     return c.json(await settings.masked());
   });
-  api.get('/personas', async (c) =>
-    c.json(c.req.query('lastCall') === '1' ? await db.personasWithLastCall() : await db.personas()),
-  );
+  api.get('/personas', async (c) => {
+    const all = c.req.query('view') === 'all';
+    if (c.req.query('lastCall') === '1') return c.json(await db.personasWithLastCall(all));
+    if (all) return c.json(await db.directory());
+    const contacts = await db.personas();
+    return c.json(contacts.map((p) => ({ id: p.id, ...personaFields.strip().parse(p) })));
+  });
   api.get('/personas/:id', async (c) => {
     const p = await db.persona(c.req.param('id'));
     return p ? c.json(p) : c.json({ error: '找不到伙伴' }, 404);
@@ -73,8 +88,46 @@ export function apiRoutes(
     const p = personaFields.safeParse(await json(c));
     if (!p.success) return c.json({ error: '人设字段无效' }, 400);
     const persona = { ...p.data, id: randomUUID() };
-    await db.createPersona(persona);
+    await db.createPersona(persona, c.req.query('entry') === 'corner' ? 'directory' : 'contact');
     return c.json(persona, 201);
+  });
+  api.post('/personas/:id/memories', async (c) => {
+    const body = memoryChange.safeParse(await json(c));
+    if (!body.success) return c.json({ error: '请检查记忆内容。' }, 400);
+    const id = c.req.param('id'),
+      result = await db.mutateMemory(id, body.data);
+    if (result === 'missing') return c.json({ error: '找不到伙伴或记忆' }, 404);
+    if (result === 'conflict')
+      return c.json({ error: '记忆已经更新，或这个话题已翻篇。请重新载入资料。' }, 409);
+    return c.json(await db.profile(id));
+  });
+  api.post('/personas/:id/relationship', async (c) => {
+    const body = relationChange.safeParse(await json(c));
+    if (!body.success) return c.json({ error: '关系参数无效' }, 400);
+    const id = c.req.param('id'),
+      result = await db.moveBack(id, body.data);
+    if (result === 'missing') return c.json({ error: '找不到伙伴' }, 404);
+    if (result === 'conflict') return c.json({ error: '联系人关系已更新，请刷新后再试。' }, 409);
+    return c.json(await db.profile(id));
+  });
+  api.post('/personas/:id/voice-sample', async (c) => {
+    const p = await db.persona(c.req.param('id')),
+      voice = voiceName.safeParse(c.req.query('voice'));
+    if (!p) return c.json({ error: '找不到伙伴' }, 404);
+    if (!voice.success) return c.json({ error: '音色名称无效' }, 400);
+    try {
+      const audio = await sample(
+        c.req.query('mode') === 'native' ? { ...p, mode: 'native' } : p,
+        voice.data,
+        AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(12000)]),
+      );
+      return c.body(new Uint8Array(audio), 200, {
+        'Content-Type': 'audio/wav',
+        'Cache-Control': 'private, no-store',
+      });
+    } catch {
+      return c.json({ error: '暂时无法试听，请检查音色和语音服务配置。' }, 502);
+    }
   });
   api.patch('/personas/:id', async (c) => {
     const p = personaFields.partial().safeParse(await json(c));
@@ -111,7 +164,7 @@ export function apiRoutes(
       learn.wake();
       parts = await db.reviewParts(id);
     }
-    return c.json({ ...row, ...parts });
+    return c.json({ ...row, ...parts, promotion: await db.promotion(id) });
   });
   api.post('/sessions/:id/jobs/:kind/retry', async (c) => {
     const kind = jobKind.safeParse(c.req.param('kind'));

@@ -31,7 +31,11 @@ export default function Clip(props: ClipProps) {
       {url ? (
         <audio aria-label="伙伴朗读" controls autoPlay src={url} />
       ) : (
-        <Act label={busy ? '准备音频…' : '听伙伴朗读'} disabled={busy} onPress={() => void play()} />
+        <Act
+          label={busy ? '准备音频…' : (props.label ?? '听伙伴朗读')}
+          disabled={busy}
+          onPress={() => void play()}
+        />
       )}
       {!!error && <Txt small>{error}</Txt>}
     </>

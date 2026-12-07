@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useCallback, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
-import type { Persona, ServerEvent, Suggestion } from '@voicemate/shared';
+import type { Persona, DialOptions, ServerEvent, Suggestion } from '@voicemate/shared';
 import { Call, type Phase } from './call';
 import { api, initialConnection, readConnection, saveConnection, type Connection } from './connection';
 export type Line = Extract<ServerEvent, { type: 'transcript' }>;
@@ -11,6 +11,7 @@ export type HistoryEntry = {
   started: number;
   ended: number;
   name?: string;
+  portraitId?: string;
   preview?: string;
 };
 type Partner = Persona & { lastCall?: { started: number; preview: string | null } | null };
@@ -65,7 +66,7 @@ function useAppModel() {
     try {
       const h = await api<Health>(connection, '/health');
       const [ps, hs] = await Promise.all([
-        api<Partner[]>(connection, '/personas?lastCall=1'),
+        api<Partner[]>(connection, '/personas?lastCall=1&view=all'),
         api<{ sessions: HistoryEntry[]; nextCursor: number | null }>(connection, '/sessions'),
       ]);
       if (version !== seq.current) return;
@@ -114,7 +115,7 @@ function useAppModel() {
   }, [pathname]);
   const canCall = (p: Persona, m: 'native' | 'cascade') =>
     !!health?.available[m === 'native' ? 'native' : p.tts === 'edge' ? 'cascadeEdge' : 'cascadeOpenAI'];
-  function dial(p: Persona, m = p.mode) {
+  function dial(p: Persona, m = p.mode, options: DialOptions = {}) {
     if (call.current) return;
     if (health && !canCall(p, m)) {
       setError(
@@ -203,7 +204,7 @@ function useAppModel() {
     );
     call.current = current;
     // Unlock Web Audio during the user's press, before Router mounts the call screen.
-    void current.dial(connection.token, p.id, m);
+    void current.dial(connection.token, p.id, m, options);
     if (pathname !== '/call/' + p.id)
       router.navigate({ pathname: '/call/[personaId]', params: { personaId: p.id } });
   }

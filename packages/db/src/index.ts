@@ -1,3 +1,4 @@
+import { partnerTables, settleCall } from './partners.ts';
 import { learningStore, learningTables, queueJobs } from './learning.ts';
 import type { CallSnapshot } from '@voicemate/shared';
 import { createClient } from '@libsql/client';
@@ -43,12 +44,14 @@ export async function openStore(path: string) {
       ordinal INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL,
       PRIMARY KEY(session,id), UNIQUE(session,ordinal));
     ${learningTables}
-    INSERT OR IGNORE INTO jobs(session,kind) SELECT id,'summary' FROM sessions WHERE ended IS NULL;
-    INSERT OR IGNORE INTO jobs(session,kind) SELECT id,'review' FROM sessions WHERE ended IS NULL;
-    UPDATE sessions SET ended=unixepoch()*1000, reason='server_restart' WHERE ended IS NULL;
+    ${partnerTables}
   `);
+  for (const row of (await client.execute('SELECT id FROM sessions WHERE ended IS NULL')).rows) {
+    const id = String(row.id);
+    await client.batch([...settleCall(id, 'server_restart'), ...queueJobs(id)], 'write');
+  }
   const db = drizzle(client);
-  return {
+  const operations = {
     ...learningStore(client),
     start: (id: string, persona: string, model: string, voice: string, snapshot?: CallSnapshot) =>
       client.batch(
@@ -73,25 +76,7 @@ export async function openStore(path: string) {
         })
         .run(),
     end: (id: string, reason: string, effectiveCandidate?: boolean) =>
-      client.batch(
-        [
-          {
-            sql: 'UPDATE sessions SET ended=?,reason=? WHERE id=? AND ended IS NULL',
-            args: [Date.now(), reason, id],
-          },
-          ...(effectiveCandidate === undefined
-            ? []
-            : [
-                {
-                  sql: `INSERT OR IGNORE INTO call_outcomes SELECT ?,? AND EXISTS(SELECT 1 FROM messages
-              WHERE session=? AND role='user' AND status='final' AND length(trim(content))>0)`,
-                  args: [id, Number(effectiveCandidate), id],
-                },
-              ]),
-          ...queueJobs(id),
-        ],
-        'write',
-      ),
+      client.batch([...settleCall(id, reason, effectiveCandidate), ...queueJobs(id)], 'write'),
     read: async (id: string) => {
       const session = await db.select().from(sessions).where(eq(sessions.id, id)).get();
       return (
@@ -105,8 +90,28 @@ export async function openStore(path: string) {
         }
       );
     },
-    close: () => client.close(),
   };
+  // libSQL's local client opens a second SQLite connection if an async transaction
+  // is in flight. Queue just the database work so transcript writes and review
+  // claims cannot collide with a contact or memory edit on that connection.
+  let tail: Promise<unknown> = Promise.resolve();
+  type Operations = typeof operations;
+  type Queued = {
+    [K in keyof Operations]: (
+      ...args: Parameters<Operations[K]>
+    ) => Promise<Awaited<ReturnType<Operations[K]>>>;
+  };
+  const queued = Object.fromEntries(
+    Object.entries(operations).map(([name, operation]) => [
+      name,
+      (...args: never[]) => {
+        const result = tail.then(() => (operation as (...input: never[]) => PromiseLike<unknown>)(...args));
+        tail = result.catch(() => {});
+        return result;
+      },
+    ]),
+  ) as Queued;
+  return { ...queued, close: () => client.close() };
 }
 
 export type Store = Awaited<ReturnType<typeof openStore>>;

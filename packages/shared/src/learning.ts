@@ -9,11 +9,20 @@ export const realtimePacing = {
 } as const;
 export const speechProvider = z.enum(['openai', 'edge']);
 export const voiceName = z.string().regex(/^[a-zA-Z0-9-]{1,80}$/);
+export const directoryGroup = z.enum(['日常闲聊', '兴趣同好', '实用演练']);
+export const entryPoint = z.enum(['contacts', 'corner', 'profile', 'redial']);
+export type DialOptions = { entryPoint?: z.infer<typeof entryPoint>; topicHint?: string };
+const short = z.string().trim().min(1).max(120);
 export const personaFields = z
   .object({
     name: z.string().trim().min(1).max(80),
     relationship: z.string().trim().min(1).max(120),
     instructions: z.string().trim().min(1).max(5000),
+    group: directoryGroup.optional(),
+    domains: z.array(short).max(2).optional(),
+    identity: z.string().trim().max(120).optional(),
+    voiceStyle: z.string().trim().max(120).optional(),
+    boundaries: short.optional(),
     mode,
     pace: pace.optional(),
     tts: speechProvider,
@@ -21,7 +30,64 @@ export const personaFields = z
     edgeVoice: voiceName.regex(/^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+Neural$/),
   })
   .strict();
-export type Persona = z.infer<typeof personaFields> & { id: string };
+export type Persona = z.infer<typeof personaFields> & {
+  id: string;
+  portraitId?: string;
+  status?: 'contact' | 'directory';
+  relationVersion?: number;
+  met?: boolean;
+  microStatus?: string;
+  statusPool?: readonly string[];
+};
+export const memoryKind = z.enum(['ongoing', 'stable']);
+export const sensitivity = z.enum(['normal', 'respond_only']);
+export const memoryDraft = z.object({
+  contentZh: z.string().trim().min(1).max(600),
+  kind: memoryKind,
+  sensitivity,
+});
+export const memoryChange = z.discriminatedUnion('action', [
+  memoryDraft.extend({ action: z.literal('add'), revision: z.number().int().nonnegative() }),
+  memoryDraft.extend({ action: z.literal('edit'), id: short, revision: z.number().int().nonnegative() }),
+  z.object({ action: z.enum(['mute', 'restore']), id: short, revision: z.number().int().nonnegative() }),
+]);
+export type MemoryChange = z.infer<typeof memoryChange>;
+export interface MemoryItem extends z.infer<typeof memoryDraft> {
+  id: string;
+  topic: string;
+  aliases: string[];
+  contentEn: string;
+  sourceSession: string | null;
+  sourceMessage: string | null;
+  date: number;
+  expires: number | null;
+  muted: boolean;
+  cooled: boolean;
+  manual: boolean;
+}
+export const relationChange = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    promotionSession: short.optional(),
+    clearMemory: z.boolean().optional(),
+  })
+  .refine((change) => !(change.promotionSession && change.clearMemory));
+export type RelationChange = z.infer<typeof relationChange>;
+export const candidateMemory = memoryDraft.extend({
+  contentEn: short,
+  topic: short,
+  aliases: z.array(short).max(6),
+  sourceMessageId: short,
+  relatedIds: z.array(short).max(12),
+  expiresOn: z.string().date().nullable(),
+});
+export type MemoryProposal = {
+  candidates: z.infer<typeof candidateMemory>[];
+  resolvedIds: string[];
+  safeIds: string[];
+  status: string;
+  revision: number;
+};
 export const memoryEdit = z
   .object({
     notes: z.string().trim().max(16000),
@@ -39,6 +105,10 @@ export type ContactEdit = z.infer<typeof contactEdit>;
 export interface ContactProfile {
   persona: Persona;
   memory: { notes: string[]; through: number; revision: number };
+  items?: MemoryItem[];
+  generation?: number;
+  callMemoryIds?: string[];
+  pendingNotes?: string[];
 }
 export const scope = z.enum(['native', 'asr', 'chat', 'tts', 'review']);
 export type Scope = z.infer<typeof scope>;
@@ -139,10 +209,14 @@ export interface CallSnapshot {
   mode: 'native' | 'cascade';
   speech: SpeechSnapshot;
   promptVersion?: string;
+  entryPoint?: DialOptions['entryPoint'];
+  hasTopic?: boolean;
+  memoryRevision?: number;
+  opening?: 'topic' | 'first_milo' | 'stranger' | 'familiar';
   realtime?: {
     pace: Pace;
     vad: (typeof realtimePacing)[Pace];
-    opening: 'first_milo' | 'familiar';
+    opening: NonNullable<CallSnapshot['opening']>;
   };
 }
 export interface ReviewData {
@@ -152,6 +226,7 @@ export interface ReviewData {
   jobs: { kind: JobKind; state: 'pending' | 'running' | 'completed' | 'failed'; error: string | null }[];
   points: string[];
   understoodEchoZh?: string | null;
+  promotion?: { revision: number } | null;
   cards: ({ messageId: string; nativeExpression: string; explanation: string } & Partial<
     z.infer<typeof cardsOutput>['cards'][number]
   >)[];

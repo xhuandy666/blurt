@@ -54,6 +54,25 @@
 
 **目标演示**　新用户的通讯录只有老友 Milo。在街角挑 Andy，聊过一次后能在通讯录回拨，也能当场反悔。对 Iris 说过的面试失利不会出现在主动开场。把相关记忆点「翻篇」后，旧简报和微状态也不会再提起。依据为 P §3.1、§4，F §2、§3.1–3.2、§3.5，M §3–5、§7.1。
 
+**2026-12-07 开发进度。** 首页已接入通讯录、最近通话和街角。新库的六位伙伴共用同一人物池，Milo 在通讯录，其余五位可从街角试聊。已有库保留原联系人、音色、修改过的人设和归档状态。用户创建的专属伙伴先在街角出现。话头仅用于当通开场。试听使用独立短音频请求，不创建通话记录。
+
+**关系与记忆。** 沿用阶段一的有效通话判定。结束事务记录入录归属，复盘页可撤销当次入录。资料页可单独移回街角，清空记忆需要另外勾选。学习模型从完整用户原话提取近期动态与长期默契，用户可修订、翻篇或恢复。翻篇后立即屏蔽同主题、来源和别名关联的条目。存在已翻篇话题时，网关只使用经本轮记忆版本确认与其无关的条目，关停整段简报及原话回退。微状态由模型从伙伴自己的日常短句中选择。原通话及历史复盘仍可查阅。
+
+**待统一验收。** 实机检验六人开场和音色，分别核对全新安装、旧库升级、误拨秒挂、有效短答入录、撤销后再次入录、后台任务与翻篇并发，以及次日回拨。阶段一的三端录测同样保留在待验收清单中。
+
+<details>
+<summary>三位新增伙伴的头像素材与生成提示</summary>
+
+采用内置 ImageGen 逐张生成，客户端使用 600 × 600 的 JPEG。三张图共用提示前缀 `photorealistic-natural. Square candid contact portrait of a fictional friend for a phone address book.`，以下角色描述后接相同的结尾 `Natural warm daylight, film-like muted tones, centered head and shoulders, eyes visible, relaxed genuine expression. No lettering or logos.`
+
+| 素材 | 角色描述 |
+| --- | --- |
+| [Andy](../apps/mobile/assets/andy.jpg) | Andy, cheerful athletic man in his late twenties, short textured hair, a muted forest-green running shirt, out walking by a park after a run. |
+| [Tom](../apps/mobile/assets/tom.jpg) | Tom, thoughtful bookish man in his thirties, round dark glasses and soft brown cardigan, softly blurred bookshop in the background. |
+| [Maya](../apps/mobile/assets/maya.jpg) | Maya, curious woman in her late twenties with curly dark hair and an ochre jacket, outside a neighborhood bakery. |
+
+</details>
+
 | 工作包 | 交付与关键规则 | 验收 |
 | --- | --- | --- |
 | 2A · 人物池及迁移 | 为人物补关系状态、身份／领域、说话风格、边界、节奏、微状态、初次见面完成标记。全新库的 Milo 为 contact，其他五位为 directory。archived 不进入街角。每人至少有种子微状态与建议音色。创建专属伙伴支持姓名、领域、人设、音色。 | 新装、旧库、重复启动分别验。收藏、昵称、用户改过的人设和历史快照在升级后可读。六位角色能听出角色风格差异，实际音色按账户能力试听。 |

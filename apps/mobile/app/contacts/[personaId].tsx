@@ -3,6 +3,9 @@ import { Text, View, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import type { ContactProfile, ContactEdit, Persona } from '@voicemate/shared';
 import { api, type Connection } from '../../src/connection';
+import { MemoryPanel } from '../../src/memory-panel';
+import { Sheet } from '../../src/corner';
+import Clip from '../../src/clip';
 import { useVoice } from '../../src/state';
 import { Act, Avatar, Back, Field, Page, Title, Txt, color, s, serif } from '../../src/ui';
 
@@ -10,7 +13,9 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
   const a = useVoice(),
     [data, setData] = useState<ContactProfile>(),
     [draft, setDraft] = useState<Persona>(),
-    [notes, setNotes] = useState(''),
+    [domains, setDomains] = useState(''),
+    [moving, setMoving] = useState(false),
+    [clear, setClear] = useState(false),
     [editing, setEditing] = useState(false),
     [prefs, setPrefs] = useState(false),
     [saving, setSaving] = useState(false),
@@ -38,7 +43,7 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
   function edit() {
     if (!data) return;
     setDraft({ ...data.persona });
-    setNotes(data.memory.notes.join('\n'));
+    setDomains(data.persona.domains?.join('、') ?? '');
     setEditing(true);
     setPrefs(false);
     setNotice('');
@@ -52,8 +57,18 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
     if (draft.mode !== data.persona.mode) change.persona.mode = draft.mode;
     if (draft.pace !== data.persona.pace) change.persona.pace = draft.pace;
     if (draft.tts !== data.persona.tts) change.persona.tts = draft.tts;
-    if (notes !== data.memory.notes.join('\n'))
-      change.memory = { notes, revision: data.memory.revision, through: data.memory.through };
+    const tags = domains
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tags.length > 2) {
+      setErr('最多填写两个专长。');
+      return;
+    }
+    if (tags.join('、') !== (data.persona.domains ?? []).join('、')) change.persona.domains = tags;
+    for (const key of ['identity', 'voiceStyle'] as const)
+      if ((draft[key] ?? '').trim() !== (data.persona[key] ?? ''))
+        change.persona[key] = (draft[key] ?? '').trim();
     if (!Object.keys(change.persona).length && !change.memory) {
       setEditing(false);
       return;
@@ -107,7 +122,7 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
       {data && (
         <>
           <View style={c.identity}>
-            <Avatar id={id} name={data.persona.name} size={78} />
+            <Avatar id={data.persona.portraitId ?? id} name={data.persona.name} size={78} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={c.name}>{data.persona.name}</Text>
               <Txt small>{data.persona.relationship}</Txt>
@@ -119,6 +134,17 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
                 {field('name', '姓名')}
                 {field('relationship', '关系')}
                 {field('instructions', '人设')}
+                <Field
+                  label="一句话简介"
+                  value={draft.identity ?? ''}
+                  onChange={(identity) => setDraft({ ...draft, identity })}
+                />
+                <Field label="专长（最多两个）" value={domains} onChange={setDomains} />
+                <Field
+                  label="说话风格"
+                  value={draft.voiceStyle ?? ''}
+                  onChange={(voiceStyle) => setDraft({ ...draft, voiceStyle })}
+                />
                 {draft.mode === 'native' && (
                   <>
                     <Txt small>通话节奏 · 下次拨号生效</Txt>
@@ -138,16 +164,6 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
                   </>
                 )}
               </View>
-              <View style={s.card}>
-                <Field
-                  label="记忆"
-                  value={notes}
-                  onChange={setNotes}
-                  multi
-                  placeholder="每行写一条想让对方记住的事"
-                />
-                <Txt small>每行一条。清空后保存即可移除已有记忆。</Txt>
-              </View>
               <Act label={prefs ? '收起通话偏好' : '通话偏好'} onPress={() => setPrefs(!prefs)} />
               {prefs && (
                 <View style={s.card}>
@@ -157,7 +173,20 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
                       setDraft({ ...draft, mode: draft.mode === 'native' ? 'cascade' : 'native' })
                     }
                   />
-                  {field('voice', 'OpenAI 音色')}
+                  {field('voice', '音色')}
+                  {draft.mode === 'native' && (
+                    <Clip
+                      key={draft.voice}
+                      connection={connection}
+                      label="试听这个音色"
+                      path={
+                        '/personas/' +
+                        encodeURIComponent(id) +
+                        '/voice-sample?mode=native&voice=' +
+                        encodeURIComponent(draft.voice)
+                      }
+                    />
+                  )}
                   <Act
                     label={'级联朗读 · ' + (draft.tts === 'edge' ? 'Edge' : 'OpenAI 兼容')}
                     onPress={() => setDraft({ ...draft, tts: draft.tts === 'edge' ? 'openai' : 'edge' })}
@@ -186,31 +215,100 @@ function Contact({ id, connection }: { id: string; connection: Connection }) {
             </>
           ) : (
             <>
-              {data.persona.mode === 'native' && (
-                <View style={s.between}>
-                  <Txt>通话节奏 · {data.persona.pace === 'natural' ? '自然' : '慢聊'}</Txt>
-                  <Act label="语音通话" onPress={() => a.dial(data.persona)} />
-                </View>
-              )}
+              <View style={s.between}>
+                <Txt>
+                  {data.persona.relationship} · {data.persona.pace === 'natural' ? '自然' : '慢聊'}
+                </Txt>
+                <Act
+                  label={data.persona.status === 'directory' ? '去打个招呼' : '语音通话'}
+                  kind="primary"
+                  onPress={() => a.dial(data.persona, data.persona.mode, { entryPoint: 'profile' })}
+                />
+              </View>
               <View style={c.section}>
                 <Text style={c.label}>人设</Text>
+                {!!data.persona.identity && <Txt>{data.persona.identity}</Txt>}
                 <Txt>{data.persona.instructions}</Txt>
+                {!!data.persona.domains?.length && <Txt small>{data.persona.domains.join(' · ')}</Txt>}
+                <Clip
+                  key={data.persona.voice + data.persona.edgeVoice}
+                  label="试听这个音色"
+                  connection={connection}
+                  path={
+                    '/personas/' +
+                    encodeURIComponent(id) +
+                    '/voice-sample?voice=' +
+                    encodeURIComponent(
+                      data.persona.mode === 'cascade' && data.persona.tts === 'edge'
+                        ? data.persona.edgeVoice
+                        : data.persona.voice,
+                    )
+                  }
+                />
               </View>
-              <View style={c.section}>
-                <Text style={c.label}>记忆</Text>
-                {data.memory.notes.length ? (
-                  data.memory.notes.map((n) => (
-                    <View key={n} style={c.note}>
-                      <View style={c.dot} />
-                      <View style={{ flex: 1 }}>
-                        <Txt>{n}</Txt>
-                      </View>
-                    </View>
-                  ))
-                ) : (
-                  <Act label="添加记忆" onPress={edit} />
-                )}
-              </View>
+              <MemoryPanel
+                data={data}
+                connection={connection}
+                onSaved={(p) => {
+                  setData(p);
+                  void a.refresh();
+                }}
+                onError={setErr}
+              />
+              {data.persona.status === 'contact' && (
+                <Act
+                  label="移回街角"
+                  onPress={() => {
+                    setClear(false);
+                    setMoving(true);
+                  }}
+                />
+              )}
+              {moving && (
+                <Sheet onClose={() => setMoving(false)}>
+                  <Title>把 {data.persona.name} 移回街角？</Title>
+                  <Txt>以后仍能在街角找到对方，最近通话里可以回看原话。</Txt>
+                  <Act
+                    label={(clear ? '☑' : '□') + ' 同时清空这位伙伴的所有记忆'}
+                    onPress={() => setClear(!clear)}
+                  />
+                  <View style={s.row}>
+                    <Act label="取消" onPress={() => setMoving(false)} />
+                    <Act
+                      kind="end"
+                      label={clear ? '移回并清空记忆' : '确认移回'}
+                      disabled={saving}
+                      onPress={async () => {
+                        if (saving) return;
+                        setSaving(true);
+                        try {
+                          setData(
+                            await api<ContactProfile>(
+                              connection,
+                              '/personas/' + encodeURIComponent(id) + '/relationship',
+                              {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  revision: data.persona.relationVersion,
+                                  clearMemory: clear,
+                                }),
+                              },
+                            ),
+                          );
+                          setMoving(false);
+                          setNotice('已移回街角');
+                          await a.refresh();
+                        } catch (e) {
+                          setErr((e as Error).message);
+                          setMoving(false);
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                    />
+                  </View>
+                </Sheet>
+              )}
             </>
           )}
         </>

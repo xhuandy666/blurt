@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export * from './learning.ts';
-import { mode, type Suggestion } from './learning.ts';
+import { mode, entryPoint, type Suggestion } from './learning.ts';
 
 export const sampleRate = 24000;
 export const audioConfig = { sampleRate, channels: 1, encoding: 'pcm16' } as const;
@@ -10,6 +10,8 @@ export const clientEvent = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('session.start'),
     personaId: id,
+    entryPoint: entryPoint.optional(),
+    topicHint: z.string().trim().max(40).optional(),
     mode: mode.optional(),
     token: z.string().max(512).optional(),
     audioConfig: z.object({

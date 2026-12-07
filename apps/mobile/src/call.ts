@@ -1,4 +1,10 @@
-import { audioConfig, type ClientEvent, type ServerEvent, type Suggestion } from '@voicemate/shared';
+import {
+  audioConfig,
+  type ClientEvent,
+  type DialOptions,
+  type ServerEvent,
+  type Suggestion,
+} from '@voicemate/shared';
 import { CallAudio } from './audio';
 
 export type Phase = 'idle' | 'connecting' | 'thinking' | 'speaking' | 'listening' | 'ended';
@@ -38,7 +44,12 @@ export class Call {
     private hooks: Hooks,
     private origin: string,
   ) {}
-  async dial(token: string, personaId = 'milo', mode: 'native' | 'cascade' = 'native') {
+  async dial(
+    token: string,
+    personaId = 'milo',
+    mode: 'native' | 'cascade' = 'native',
+    options: DialOptions = {},
+  ) {
     try {
       this.hooks.phase('connecting');
       this.audio = new CallAudio(
@@ -76,7 +87,7 @@ export class Call {
       if (this.ended) return;
       const ws = (this.ws = new WebSocket(this.origin.replace(/^http/, 'ws') + '/api/call'));
       this.deadline = setTimeout(() => this.fail('连接超时，请检查服务是否在线。'), 20000);
-      ws.onopen = () => this.send({ type: 'session.start', personaId, mode, token, audioConfig });
+      ws.onopen = () => this.send({ type: 'session.start', personaId, mode, token, audioConfig, ...options });
       ws.onmessage = ({ data }) => {
         try {
           this.receive(JSON.parse(data));

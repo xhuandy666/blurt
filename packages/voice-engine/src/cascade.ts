@@ -47,6 +47,7 @@ export class CascadeProvider implements VoiceProvider {
     private speech: SpeechSnapshot,
     private prompt: string,
     private hooks: Hooks,
+    private opening = 'Start the call with a short personal greeting.',
   ) {}
   connect() {
     this.hooks.ready();
@@ -161,7 +162,7 @@ export class CascadeProvider implements VoiceProvider {
       const messages: ChatLine[] = [
         {
           role: 'system',
-          content: this.prompt + (greeting ? ' Start the call with a short personal greeting.' : ''),
+          content: this.prompt + (greeting ? '\n' + this.opening : ''),
         },
         ...this.history,
       ];

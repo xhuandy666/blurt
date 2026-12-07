@@ -204,7 +204,7 @@ export default function CallPage() {
           style={[styles.ring, { transform: [{ scale: 1 + strength }] }]}
         >
           <View style={styles.innerRing}>
-            <Avatar id={p.id} name={p.name} size={108} />
+            <Avatar id={p.portraitId ?? p.id} name={p.name} size={108} />
           </View>
         </Pressable>
         <Title>{p.name}</Title>

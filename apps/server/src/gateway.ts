@@ -17,6 +17,8 @@ import {
 import {
   OpenAIRealtime,
   CascadeProvider,
+  wav,
+  synthesize,
   type VoiceProvider,
   type Hooks,
   type RealtimeConfig,
@@ -74,6 +76,68 @@ export async function startGateway(options: Options) {
       await calls.get(id)?.end();
     },
     (id, message) => calls.get(id)?.flushPeek(message),
+    async (p, voice, signal) => {
+      const services = await settings.get();
+      const words = "Hey there. It's good to hear from you.";
+      if (p.mode === 'cascade')
+        return wav(
+          await synthesize(
+            services.tts,
+            { provider: p.tts, voice, model: services.tts.model, baseUrl: services.tts.baseUrl },
+            words,
+            signal,
+          ),
+        );
+      const native = services.native;
+      if (!native.apiKey) throw Error('missing key');
+      return new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        const fail = (message: string) => {
+          stop();
+          reject(Error(message));
+        };
+        const abort = () => fail('试听已结束');
+        const stop = () => {
+          signal.removeEventListener('abort', abort);
+          provider.disconnect();
+        };
+        const provider = new OpenAIRealtime(
+          {
+            ...options.config(),
+            apiKey: native.apiKey,
+            model: native.model,
+            voice,
+            instructions: 'Read the supplied English greeting once, verbatim.',
+            opening: words,
+          },
+          {
+            ready() {},
+            fail,
+            event(e) {
+              if (e.type === 'audio.chunk') {
+                const chunk = Buffer.from(e.chunk, 'base64');
+                bytes += chunk.length;
+                if (bytes > 48000 * 8) {
+                  fail('试听过长');
+                  return;
+                }
+                chunks.push(chunk);
+              }
+              if (e.type === 'audio.done') {
+                stop();
+                if (bytes) resolve(wav(Buffer.concat(chunks)));
+                else reject(Error('empty preview'));
+              }
+            },
+          },
+          options.upstream ?? native.baseUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/realtime',
+        );
+        signal.throwIfAborted();
+        signal.addEventListener('abort', abort, { once: true });
+        provider.connect();
+      });
+    },
   );
   app.get('/api/health', async (c) => {
     const services = await settings.get();
@@ -154,6 +218,7 @@ export async function startGateway(options: Options) {
       heard = false;
     const sentAudio = new Set<string>();
     let lastPlayed = '';
+    let openingMemoryId: string | undefined;
     let hintRequest: AbortController | undefined;
     let requestingId = '';
     let writes = Promise.resolve();
@@ -162,6 +227,14 @@ export async function startGateway(options: Options) {
     let dbError = false;
     const timer = setTimeout(() => fail('连接超时，请检查服务端和网络后重新拨号。'), 18000);
     let drain: ReturnType<typeof setTimeout> | undefined;
+    let presenceTimer: ReturnType<typeof setTimeout> | undefined;
+    function recordHearing() {
+      if (heard) return;
+      heard = true;
+      enqueue(() => db.heard(id));
+      const memoryId = openingMemoryId;
+      if (memoryId) enqueue(() => db.cool(memoryId));
+    }
     let reason = 'hangup';
     function send(e: ServerEvent) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(e));
@@ -182,6 +255,7 @@ export async function startGateway(options: Options) {
       ending = true;
       clearTimeout(timer);
       clearTimeout(drain);
+      clearTimeout(presenceTimer);
       hintRequest?.abort();
       provider?.disconnect();
       await starting;
@@ -217,6 +291,7 @@ export async function startGateway(options: Options) {
       if (closed || ending) return;
       ending = true;
       endedAt = performance.now();
+      clearTimeout(presenceTimer);
       reason = why;
       provider?.commitAudio?.('hangup-' + id);
       // A final ASR event can trail the last audio frame even after a local hangup.
@@ -330,23 +405,64 @@ export async function startGateway(options: Options) {
             };
             const pace = p.pace ?? 'relaxed';
             const firstMilo = !experienced && p.id === 'milo';
+            const stranger = p.status === 'directory' && !p.met;
+            const opening = e.topicHint
+              ? 'topic'
+              : firstMilo
+                ? 'first_milo'
+                : stranger
+                  ? 'stranger'
+                  : 'familiar';
+            const all = profile.items ?? [];
+            const usable = all.filter(
+              (m) =>
+                !m.muted && (!m.expires || m.expires > Date.now()) && profile.callMemoryIds?.includes(m.id),
+            );
+            const follow =
+              opening === 'familiar'
+                ? usable.find((m) => m.kind === 'ongoing' && !m.cooled && m.sensitivity === 'normal')
+                : undefined;
+            const greeting = openingInstructions(
+              opening,
+              p.microStatus ?? '',
+              e.topicHint,
+              follow?.contentEn || follow?.contentZh,
+            );
+            openingMemoryId = follow?.id;
             const snapshot: CallSnapshot = {
               persona: { ...p, pace },
               mode,
               speech,
               promptVersion,
+              opening,
+              entryPoint: e.entryPoint ?? (p.status === 'directory' ? 'corner' : 'contacts'),
+              hasTopic: !!e.topicHint,
+              memoryRevision: profile.generation ?? 0,
               ...(mode === 'native'
                 ? {
                     realtime: {
                       pace,
                       vad: realtimePacing[pace],
-                      opening: firstMilo ? 'first_milo' : 'familiar',
+                      opening,
                     },
                   }
                 : {}),
             };
             const model = services[mode === 'native' ? 'native' : 'chat'].model;
-            const instructions = callInstructions(p, profile.memory.notes, pace);
+            const instructions = callInstructions(
+              p,
+              stranger
+                ? []
+                : [
+                    ...usable
+                      .filter((m) => m.id !== follow?.id)
+                      .slice(0, 24)
+                      .map((m) => m.contentEn || m.contentZh),
+                    ...(profile.pendingNotes ?? []),
+                  ],
+              pace,
+              stranger,
+            );
             await db.start(id, p.id, model, speech.voice, snapshot);
             started = true;
             if (ending) return;
@@ -362,6 +478,10 @@ export async function startGateway(options: Options) {
                 if (ending) return;
                 ready = true;
                 readyAt = performance.now();
+                enqueue(() => db.ready(id));
+                presenceTimer = setTimeout(() => {
+                  if (!ending) enqueue(() => db.lasted(id));
+                }, 3000);
                 clearTimeout(timer);
                 send({
                   type: 'session.ready',
@@ -385,7 +505,7 @@ export async function startGateway(options: Options) {
             };
             provider =
               mode === 'cascade'
-                ? new CascadeProvider(services, speech, instructions, hooks)
+                ? new CascadeProvider(services, speech, instructions, hooks, greeting)
                 : new OpenAIRealtime(
                     {
                       ...config,
@@ -393,7 +513,7 @@ export async function startGateway(options: Options) {
                       apiKey: services.native.apiKey,
                       voice: speech.voice,
                       instructions,
-                      opening: openingInstructions(firstMilo),
+                      opening: greeting,
                       pace,
                     },
                     hooks,
@@ -484,11 +604,11 @@ export async function startGateway(options: Options) {
           }
           provider.pushAudio(e.chunk);
         } else if (e.type === 'control.interrupt') {
-          if (sentAudio.has(e.messageId) && e.playedMs > 0) heard = true;
+          if (sentAudio.has(e.messageId) && e.playedMs > 0) recordHearing();
           provider.interrupt(e.messageId, e.playedMs);
         } else if (e.type === 'playback.finished') {
           if (sentAudio.has(e.messageId)) {
-            heard = true;
+            recordHearing();
             lastPlayed = e.messageId;
           }
           provider.playbackFinished(e.messageId);

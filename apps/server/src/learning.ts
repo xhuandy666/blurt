@@ -2,6 +2,8 @@ import type { Store } from '@voicemate/db';
 import {
   cardsOutput,
   summaryOutput,
+  candidateMemory,
+  type MemoryProposal,
   translationOutput,
   hintOptions,
   type Suggestion,
@@ -65,17 +67,53 @@ export function learningService(db: Store, settings: SettingsStore) {
         });
         const model = (await settings.get()).review;
         if (kind === 'summary') {
-          const summary = pairs.length
-            ? summaryOutput.parse(
-                await structured(
-                  model,
-                  'Return {"understoodEchoZh":"...","points":["..."]}. As the listening friend write 1–2 warm Chinese sentences about what you understood from the user, even a one-word answer. No language evaluation or invented emotions. For greetings acknowledge only the greeting. If nothing meaningful was conveyed leave echo empty. Extract up to five short English factual notes (total <=60 words) solely from the user. The preceding question is context for short answers. Never infer facts from shown templates, the partner’s words, call length or hangup. Only newly supplied slot details may support facts.',
+          const profile = await db.profile(row.persona);
+          const raw = pairs.length
+            ? await structured(
+                model,
+                'Return JSON with understoodEchoZh (1–2 warm Chinese sentences about what the user actually conveyed), points (0–5 factual English notes, <=60 words total), candidates, resolvedIds and nextMicroStatusZh. No language evaluation. A greeting alone supports only a greeting. Never infer facts from assistant questions, shown templates or hangup. Each memory candidate must cite one supplied original user messageId as sourceMessageId. Fields: contentZh, contentEn, kind ongoing/stable, sensitivity normal/respond_only, expiresOn (YYYY-MM-DD for an explicit deadline, otherwise null), topic (canonical short English subject), aliases (Chinese and English topic synonyms), relatedIds (all existing IDs about the same event or topic, including translations and paraphrases). Use respond_only for any negative, sensitive, uncertain or personal trouble. Drop candidates related to muted topics even if phrased differently. For each candidate set unrelatedToMuted to true only if clearly independent of every muted topic and synonym. In safeIds list only existing unmuted memory IDs that are clearly unrelated to every muted topic. Leave uncertain items out. Never extract a fact if uncertain. resolvedIds contains existing ongoing IDs which were completed or brushed off. For nextMicroStatusZh select one verbatim line from statusPool about the partner’s own day. Return empty arrays when appropriate.',
+                {
                   pairs,
-                  controller.signal,
-                ),
+                  date: new Date(row.started).toISOString().slice(0, 10),
+                  statusPool: profile?.persona.statusPool ?? [],
+                  known:
+                    profile?.items?.map((m) => ({
+                      id: m.id,
+                      topic: m.topic,
+                      aliases: m.aliases,
+                      content: m.contentZh,
+                      muted: m.muted,
+                      kind: m.kind,
+                    })) ?? [],
+                },
+                controller.signal,
               )
             : { understoodEchoZh: '', points: [] };
-          if (!controller.signal.aborted) await db.finishJob(job, summary);
+          const summary = summaryOutput.parse(raw);
+          const fields = raw as Record<string, unknown>;
+          const candidates = (Array.isArray(fields.candidates) ? fields.candidates : [])
+            .slice(0, 12)
+            .flatMap((c) => {
+              const parsed = candidateMemory.safeParse(c);
+              return parsed.success &&
+                (!profile?.items?.some((m) => m.muted) || c?.unrelatedToMuted === true) &&
+                pairs.some((m) => m.messageId === parsed.data.sourceMessageId)
+                ? [parsed.data]
+                : [];
+            });
+          const proposal: MemoryProposal = {
+            candidates,
+            safeIds: Array.isArray(fields.safeIds)
+              ? fields.safeIds.filter((s): s is string => typeof s === 'string')
+              : [],
+            resolvedIds: Array.isArray(fields.resolvedIds)
+              ? fields.resolvedIds.filter((s): s is string => typeof s === 'string')
+              : [],
+            status: typeof fields.nextMicroStatusZh === 'string' ? fields.nextMicroStatusZh : '',
+            revision: profile?.generation ?? 0,
+          };
+          if (!controller.signal.aborted)
+            await db.finishJob(job, { ...summary, proposal: pairs.length ? proposal : undefined });
         } else {
           const cards: ReturnType<typeof cardsOutput.parse>['cards'] = [];
           for (let i = 0; i < pairs.length; i += 14) {

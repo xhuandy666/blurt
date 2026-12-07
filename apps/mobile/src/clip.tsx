@@ -50,7 +50,7 @@ export default function Clip(props: ClipProps) {
   return (
     <>
       <Act
-        label={busy ? '准备音频…' : status.playing ? '暂停朗读' : '听伙伴朗读'}
+        label={busy ? '准备音频…' : status.playing ? '暂停朗读' : (props.label ?? '听伙伴朗读')}
         disabled={busy}
         onPress={() => void play()}
       />

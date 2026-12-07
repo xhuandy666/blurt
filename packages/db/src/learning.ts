@@ -1,12 +1,12 @@
 import type { Client, InStatement } from '@libsql/client';
+import { partnerStore, applyProposal } from './partners.ts';
 import { randomUUID } from 'node:crypto';
 import type {
   CallSnapshot,
   Persona,
   JobKind,
   ReviewData,
-  ContactEdit,
-  ContactProfile,
+  MemoryProposal,
   Suggestion,
 } from '@voicemate/shared';
 
@@ -48,116 +48,8 @@ export function queueJobs(id: string): InStatement[] {
 }
 export function learningStore(client: Client) {
   const run = (sql: string, ...args: (string | number | null | Buffer)[]) => client.execute({ sql, args });
-  // Read the editable notes and their cutoff from one snapshot. Calls completed
-  // after the editor was opened are still included when the new notes are saved.
-  const cutoff = 'coalesce((SELECT through_row FROM persona_memories WHERE persona=?1),0)';
-  async function profile(id: string): Promise<ContactProfile | undefined> {
-    const [contact, recent, latest, fallback] = await client.batch(
-      [
-        `SELECT p.body,m.notes,m.revision,coalesce((SELECT max(rowid) FROM sessions
-        WHERE persona=p.id AND ended IS NOT NULL),0) AS through_row FROM personas p
-        LEFT JOIN persona_memories m ON m.persona=p.id WHERE p.id=?1 AND p.archived=0`,
-        `SELECT s.id,u.points FROM sessions s JOIN summaries u ON u.session=s.id
-        WHERE s.persona=?1 AND s.rowid>${cutoff} AND json_array_length(u.points)>0
-        ORDER BY s.started DESC,s.rowid DESC LIMIT 3`,
-        `SELECT id FROM sessions WHERE persona=?1 AND ended IS NOT NULL AND rowid>${cutoff}
-        ORDER BY started DESC,rowid DESC LIMIT 1`,
-        `SELECT content FROM messages WHERE session=(SELECT id FROM sessions WHERE persona=?1
-        AND ended IS NOT NULL AND rowid>${cutoff} ORDER BY started DESC,rowid DESC LIMIT 1)
-        AND role='user' AND status='final' AND length(trim(content))>0
-        AND NOT EXISTS(SELECT 1 FROM lifeline_uses h WHERE h.session=messages.session AND h.message=messages.id)
-        ORDER BY ordinal DESC LIMIT 3`,
-      ].map((sql) => ({ sql, args: [id] })),
-      'read',
-    );
-    const row = contact!.rows[0];
-    if (!row) return;
-    const notes: string[] = JSON.parse(String(row.notes ?? '[]'));
-    for (const r of recent!.rows) notes.push(...JSON.parse(String(r.points)));
-    if (latest!.rows.length && !recent!.rows.some((r) => r.id === latest!.rows[0]!.id))
-      notes.push(...fallback!.rows.reverse().map((r) => String(r.content).slice(0, 600)));
-    return {
-      persona: JSON.parse(String(row.body)),
-      memory: {
-        notes: [...new Set(notes)],
-        through: Number(row.through_row),
-        revision: Number(row.revision ?? 0),
-      },
-    };
-  }
-  async function editProfile(id: string, update: ContactEdit) {
-    const tx = await client.transaction('write');
-    try {
-      const exists = await tx.execute({
-        sql: 'SELECT id FROM personas WHERE id=? AND archived=0',
-        args: [id],
-      });
-      if (!exists.rows.length) return 'missing';
-      if (update.memory) {
-        const { notes, through, revision } = update.memory;
-        const current = await tx.execute({
-          sql: `SELECT coalesce((SELECT revision FROM persona_memories
-          WHERE persona=?1),0) AS revision,coalesce(max(rowid),0) AS latest FROM sessions
-          WHERE persona=?1 AND ended IS NOT NULL`,
-          args: [id],
-        });
-        if (Number(current.rows[0]!.revision) !== revision || through > Number(current.rows[0]!.latest))
-          return 'conflict';
-        const lines = [
-          ...new Set(
-            notes
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter(Boolean),
-          ),
-        ];
-        await tx.execute({
-          sql: `INSERT INTO persona_memories(persona,notes,through_row,revision) VALUES(?,?,?,?)
-          ON CONFLICT(persona) DO UPDATE SET notes=excluded.notes,through_row=excluded.through_row,revision=excluded.revision`,
-          args: [id, JSON.stringify(lines), through, revision + 1],
-        });
-      }
-      await tx.execute({
-        sql: 'UPDATE personas SET body=json_patch(body,?) WHERE id=?',
-        args: [JSON.stringify(update.persona), id],
-      });
-      await tx.commit();
-      return 'saved';
-    } finally {
-      tx.close();
-    }
-  }
   return {
-    seed: (personas: readonly Persona[]) =>
-      client.batch(
-        personas.map((p) => ({
-          sql: 'INSERT OR IGNORE INTO personas(id,body) VALUES (?,?)',
-          args: [p.id, JSON.stringify(p)],
-        })),
-        'write',
-      ),
-    personas: async () =>
-      (await run('SELECT body FROM personas WHERE archived=0 ORDER BY rowid')).rows.map(
-        (r) => JSON.parse(String(r.body)) as Persona,
-      ),
-    personasWithLastCall: async () =>
-      (
-        await run(`SELECT p.body,s.started,json_extract(u.points,'$[0]') AS preview
-        FROM personas p LEFT JOIN sessions s ON s.id=(SELECT id FROM sessions
-          WHERE persona=p.id AND ended IS NOT NULL ORDER BY started DESC,rowid DESC LIMIT 1)
-        LEFT JOIN summaries u ON u.session=s.id WHERE p.archived=0 ORDER BY p.rowid`)
-      ).rows.map((r) => ({
-        ...(JSON.parse(String(r.body)) as Persona),
-        lastCall:
-          r.started === null
-            ? null
-            : { started: Number(r.started), preview: r.preview === null ? null : String(r.preview) },
-      })),
-    persona: async (id: string) => {
-      const row = (await run('SELECT body FROM personas WHERE id=? AND archived=0', id)).rows[0];
-      return row ? (JSON.parse(String(row.body)) as Persona) : undefined;
-    },
-    createPersona: (p: Persona) => run('INSERT INTO personas(id,body) VALUES(?,?)', p.id, JSON.stringify(p)),
+    ...partnerStore(client),
     patchPersona: async (id: string, patch: object) => {
       const row = (
         await run(
@@ -233,7 +125,8 @@ export function learningStore(client: Client) {
       (
         await run(
           `SELECT s.id,s.persona,s.started,s.ended,s.voice,s.model,s.rowid AS cursor,
-       json_extract(x.value,'$.persona.name') AS name,json_extract(u.points,'$[0]') AS preview
+       json_extract(x.value,'$.persona.name') AS name,json_extract(x.value,'$.persona.portraitId') AS portraitId,
+       json_extract(u.points,'$[0]') AS preview
        FROM sessions s LEFT JOIN snapshots x ON x.session=s.id LEFT JOIN summaries u ON u.session=s.id
        WHERE s.ended IS NOT NULL AND (? IS NULL OR s.persona=?) AND s.rowid<? ORDER BY s.rowid DESC LIMIT 30`,
           persona,
@@ -241,9 +134,6 @@ export function learningStore(client: Client) {
           cursor,
         )
       ).rows,
-    profile,
-    editProfile,
-    memory: async (id: string) => (await profile(id))?.memory.notes ?? [],
     queue: (id: string) => client.batch(queueJobs(id), 'write'),
     claim: async (kind: JobKind) => {
       const token = randomUUID();
@@ -260,7 +150,13 @@ export function learningStore(client: Client) {
     },
     finishJob: async (
       job: { session: string; kind: JobKind; token: string },
-      result: { points?: string[]; understoodEchoZh?: string; cards?: ReviewData['cards']; error?: string },
+      result: {
+        proposal?: MemoryProposal;
+        points?: string[];
+        understoodEchoZh?: string;
+        cards?: ReviewData['cards'];
+        error?: string;
+      },
     ) => {
       const guard = "EXISTS (SELECT 1 FROM jobs WHERE session=? AND kind=? AND token=? AND state='running')";
       const owner = [job.session, job.kind, job.token];
@@ -302,7 +198,14 @@ export function learningStore(client: Client) {
         sql: 'UPDATE jobs SET state=?,error=?,token=NULL WHERE session=? AND kind=? AND token=?',
         args: [result.error ? 'failed' : 'completed', result.error ?? null, ...owner],
       });
-      await client.batch(writes, 'write');
+      const tx = await client.transaction('write');
+      try {
+        if (result.proposal) await applyProposal(tx, job, result.proposal);
+        await tx.batch(writes);
+        await tx.commit();
+      } finally {
+        tx.close();
+      }
     },
     retry: async (id: string, kind: JobKind) =>
       (

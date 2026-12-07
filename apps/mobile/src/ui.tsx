@@ -27,6 +27,9 @@ export const pictures: Record<string, ImageSourcePropType> = {
   milo: require('../assets/milo.jpg'),
   iris: require('../assets/iris.jpg'),
   leo: require('../assets/leo.jpg'),
+  andy: require('../assets/andy.jpg'),
+  tom: require('../assets/tom.jpg'),
+  maya: require('../assets/maya.jpg'),
 };
 export function Avatar({ id, name, size = 70 }: { id: string; name: string; size?: number }) {
   const style = {
@@ -47,7 +50,8 @@ export function Page({
   children,
   wide = false,
   fill = false,
-}: React.PropsWithChildren<{ wide?: boolean; fill?: boolean }>) {
+  footer,
+}: React.PropsWithChildren<{ wide?: boolean; fill?: boolean; footer?: React.ReactNode }>) {
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView
@@ -56,6 +60,7 @@ export function Page({
       >
         <View style={[s.page, wide && { maxWidth: 1080 }, fill && { flexGrow: 1 }]}>{children}</View>
       </ScrollView>
+      {footer}
     </SafeAreaView>
   );
 }
@@ -129,11 +134,13 @@ export function Txt({ children, small = false }: React.PropsWithChildren<{ small
 }
 export function Act({
   label,
+  accessibilityLabel,
   onPress,
   kind = 'soft',
   disabled = false,
 }: {
   label: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   kind?: 'soft' | 'primary' | 'end';
   disabled?: boolean;
@@ -141,7 +148,7 @@ export function Act({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled }}
       onPress={onPress}
       disabled={disabled}

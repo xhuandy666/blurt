@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { View, Text, Pressable, TextInput, Image, StyleSheet, useWindowDimensions } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import type { Persona } from '@voicemate/shared';
+import { Corner, TopicSheet } from '../src/corner';
+import { Review } from '../src/review';
 import { useVoice } from '../src/state';
 import {
   Page,
@@ -33,6 +35,7 @@ function Brand() {
   );
 }
 function ContactCard({ p, onCall }: { p: Persona; onCall: () => void }) {
+  const portrait = pictures[p.portraitId ?? p.id];
   const accent = p.id === 'iris' ? '#513d35' : p.id === 'leo' ? '#484735' : '#214a3d';
   return (
     <View style={d.detail}>
@@ -52,11 +55,11 @@ function ContactCard({ p, onCall }: { p: Persona; onCall: () => void }) {
             <Text style={{ color: color.ink, fontWeight: '600' }}>语音通话</Text>
           </Pressable>
         </View>
-        {pictures[p.id] ? (
-          <Image accessible={false} source={pictures[p.id]} resizeMode="cover" style={d.portrait} />
+        {portrait ? (
+          <Image accessible={false} source={portrait} resizeMode="cover" style={d.portrait} />
         ) : (
           <View style={[d.portrait, { alignItems: 'center', justifyContent: 'center' }]}>
-            <Avatar name={p.name} id={p.id} size={95} />
+            <Avatar name={p.name} id={p.portraitId ?? p.id} size={95} />
           </View>
         )}
       </View>
@@ -71,7 +74,8 @@ function ContactCard({ p, onCall }: { p: Persona; onCall: () => void }) {
         </View>
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={d.infoTitle}>个人信息</Text>
-          <Txt small>人设与记忆</Txt>
+          <Txt small>{p.identity || p.relationship}</Txt>
+          <Txt small>{p.microStatus}</Txt>
         </View>
         <Icon name="chevron-right" tint={color.muted} size={18} />
       </Pressable>
@@ -80,54 +84,67 @@ function ContactCard({ p, onCall }: { p: Persona; onCall: () => void }) {
 }
 export default function Home() {
   const a = useVoice(),
-    wide = useWindowDimensions().width >= 800;
-  const [tab, setTab] = useState<'contacts' | 'recent'>('contacts'),
+    wide = useWindowDimensions().width >= 768;
+  const [tab, setTab] = useState<'contacts' | 'recent' | 'corner'>('contacts'),
     [query, setQuery] = useState(''),
-    [selected, setSelected] = useState('');
+    [selected, setSelected] = useState(''),
+    [topic, setTopic] = useState<Persona>(),
+    [recent, setRecent] = useState(''),
+    [group, setGroup] = useState('全部');
   useFocusEffect(
     React.useCallback(() => {
       if (a.loaded) void a.refresh();
     }, [a.loaded, a.refresh]),
   );
   const needle = query.trim().toLocaleLowerCase();
-  const visible = a.personas.filter((p) =>
+  const contacts = a.personas.filter((p) => p.status !== 'directory');
+  const visible = contacts.filter((p) =>
     (p.name + ' ' + p.relationship).toLocaleLowerCase().includes(needle),
   );
-  const active = visible.find((p) => p.id === selected) ?? visible[0];
+  const pool =
+    tab === 'corner'
+      ? a.personas.filter((p) => group === '全部' || (p.group ?? '日常闲聊') === group)
+      : visible;
+  const active = pool.find((p) => p.id === selected) ?? pool[0];
   const tabs = [
-    ['contacts', '联系人', 'users'],
+    ['contacts', '通讯录', 'users'],
     ['recent', '最近通话', 'clock'],
+    ['corner', '街角', 'compass'],
   ] as const;
   return (
-    <Page wide>
+    <Page
+      wide
+      footer={
+        <View style={[d.tabs, { alignSelf: 'center', marginBottom: 4 }]}>
+          {tabs.map(([id, label, icon]) => (
+            <Pressable
+              key={id}
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              accessibilityState={{ selected: tab === id }}
+              onPress={() => setTab(id)}
+              style={[d.tab, tab === id && d.tabActive]}
+            >
+              <Icon name={icon as IconName} size={16} tint={tab === id ? '#fff' : color.muted} />
+              <Text style={[d.tabText, tab === id && { color: '#fff' }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      }
+    >
       <View style={d.top}>
         <Brand />
         <IconAction label="设置" icon="settings" onPress={() => router.push('/settings')} />
       </View>
       <View style={[d.heading, { marginTop: wide ? 30 : 12 }]}>
         <Text accessibilityRole="header" style={[d.title, { fontSize: wide ? 46 : 36 }]}>
-          通讯录
+          {tabs.find(([id]) => id === tab)?.[1]}
         </Text>
-      </View>
-      <View style={d.tabs}>
-        {tabs.map(([id, label, icon]) => (
-          <Pressable
-            key={id}
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            accessibilityState={{ selected: tab === id }}
-            onPress={() => setTab(id)}
-            style={[d.tab, tab === id && d.tabActive]}
-          >
-            <Icon name={icon as IconName} size={16} tint={tab === id ? '#fff' : color.muted} />
-            <Text style={[d.tabText, tab === id && { color: '#fff' }]}>{label}</Text>
-          </Pressable>
-        ))}
       </View>
       {!!a.error && <Text style={s.notice}>{a.error}</Text>}
       {tab === 'contacts' ? (
         <View style={[d.columns, wide && { flexDirection: 'row', gap: 30 }]}>
-          <View style={[d.list, wide && { width: '39%' }]}>
+          <View style={[d.list, wide && { width: 360 }]}>
             <View style={d.search}>
               <Icon name="search" size={17} tint={color.muted} />
               <TextInput
@@ -166,79 +183,135 @@ export default function Home() {
                     onPress={() => (wide ? setSelected(p.id) : profile(p.id))}
                     style={({ pressed }) => [d.contactMain, { opacity: pressed ? 0.75 : 1 }]}
                   >
-                    <Avatar id={p.id} name={p.name} size={54} />
+                    <Avatar id={p.portraitId ?? p.id} name={p.name} size={54} />
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text numberOfLines={1} style={d.contactName}>
                         {p.name}
                       </Text>
                       <Txt small>
-                        {p.relationship}
-                        {p.lastCall ? ' · ' + new Date(p.lastCall.started).toLocaleDateString() : ''}
+                        {p.relationship} · {p.microStatus}
                       </Txt>
                     </View>
                   </Pressable>
-                  <IconAction label={'拨给 ' + p.name} icon="phone" onPress={() => a.dial(p)} />
+                  <IconAction label={'递个话头给 ' + p.name} icon="edit-3" onPress={() => setTopic(p)} />
+                  <IconAction
+                    primary
+                    label={'拨给 ' + p.name}
+                    icon="phone"
+                    onPress={() => a.dial(p, p.mode, { entryPoint: 'contacts' })}
+                  />
                 </View>
               );
             })}
+            {!needle && contacts.length === 1 && contacts[0].id === 'milo' && !contacts[0].met && (
+              <View style={s.card}>
+                <Txt small>不用准备话题，想不起词直接夹中文，聊两句就能挂。</Txt>
+                <Act label="去街角逛逛" onPress={() => setTab('corner')} />
+              </View>
+            )}
             {!visible.length && (
               <View style={d.empty}>
                 <Txt small>
                   {needle
                     ? '没有匹配的联系人。'
                     : a.loaded
-                      ? '连接服务后即可查看联系人。'
+                      ? a.health
+                        ? '通讯录里还没有伙伴。'
+                        : '连接服务后即可查看联系人。'
                       : '正在读取联系人…'}
                 </Txt>
-                {!needle && a.loaded && <Act label="连接服务" onPress={() => router.push('/settings')} />}
+                {!needle && a.loaded && (
+                  <Act
+                    label={a.health ? '去街角逛逛' : '连接服务'}
+                    onPress={() => (a.health ? setTab('corner') : router.push('/settings'))}
+                  />
+                )}
               </View>
             )}
           </View>
-          {wide && active && <ContactCard p={active} onCall={() => a.dial(active)} />}
+          {wide && active && (
+            <ContactCard p={active} onCall={() => a.dial(active, active.mode, { entryPoint: 'contacts' })} />
+          )}
+        </View>
+      ) : tab === 'corner' ? (
+        <View style={[d.columns, wide && { flexDirection: 'row', gap: 24 }]}>
+          <View style={wide ? { width: 360 } : undefined}>
+            <Corner
+              group={group}
+              onGroup={setGroup}
+              wide={wide}
+              selected={active?.id}
+              onPick={(p) => (wide ? setSelected(p.id) : profile(p.id))}
+              onTopic={setTopic}
+            />
+          </View>
+          {wide && active && (
+            <ContactCard p={active} onCall={() => a.dial(active, active.mode, { entryPoint: 'corner' })} />
+          )}
         </View>
       ) : (
-        <View style={d.history}>
-          {!a.history.length ? (
-            <View style={d.empty}>
-              <Icon name="clock" tint={color.muted} />
-              <Txt small>通话记录会出现在这里。</Txt>
+        <View style={[d.columns, wide && { flexDirection: 'row', gap: 24 }]}>
+          <View style={[d.history, wide && { width: 360 }]}>
+            {!a.history.length ? (
+              <View style={d.empty}>
+                <Icon name="clock" tint={color.muted} />
+                <Txt small>通话记录会出现在这里。</Txt>
+              </View>
+            ) : (
+              a.history.map((h) => {
+                const name = h.name ?? a.personas.find((p) => p.id === h.persona)?.name ?? h.persona;
+                const date = new Date(h.started).toLocaleString();
+                return (
+                  <Pressable
+                    key={h.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={name + ' · ' + date}
+                    onPress={() =>
+                      wide
+                        ? setRecent(h.id)
+                        : router.push({ pathname: '/review/[sessionId]', params: { sessionId: h.id } })
+                    }
+                    style={({ pressed }) => [d.historyRow, pressed && { backgroundColor: color.soft }]}
+                  >
+                    <Avatar
+                      id={h.portraitId ?? a.personas.find((p) => p.id === h.persona)?.portraitId ?? h.persona}
+                      name={name}
+                      size={46}
+                    />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={d.infoTitle}>{name}</Text>
+                      <Txt small>{date}</Txt>
+                      {!!h.preview && (
+                        <Text numberOfLines={1} style={s.small}>
+                          {h.preview}
+                        </Text>
+                      )}
+                    </View>
+                    <Icon name="chevron-right" size={17} />
+                  </Pressable>
+                );
+              })
+            )}
+            {!!a.cursor && (
+              <Act
+                label="更早的记录"
+                onPress={() => void a.moreHistory().catch((e) => a.setError(e.message))}
+              />
+            )}
+          </View>
+          {wide && a.history.length > 0 && (
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Review key={recent || a.history[0].id} id={recent || a.history[0].id} embedded />
             </View>
-          ) : (
-            a.history.map((h) => {
-              const name = h.name ?? a.personas.find((p) => p.id === h.persona)?.name ?? h.persona;
-              const date = new Date(h.started).toLocaleString();
-              return (
-                <Pressable
-                  key={h.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={name + ' · ' + date}
-                  onPress={() =>
-                    router.push({ pathname: '/review/[sessionId]', params: { sessionId: h.id } })
-                  }
-                  style={({ pressed }) => [d.historyRow, pressed && { backgroundColor: color.soft }]}
-                >
-                  <Avatar id={h.persona} name={name} size={46} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={d.infoTitle}>{name}</Text>
-                    <Txt small>{date}</Txt>
-                    {!!h.preview && (
-                      <Text numberOfLines={1} style={s.small}>
-                        {h.preview}
-                      </Text>
-                    )}
-                  </View>
-                  <Icon name="chevron-right" size={17} />
-                </Pressable>
-              );
-            })
-          )}
-          {!!a.cursor && (
-            <Act
-              label="更早的记录"
-              onPress={() => void a.moreHistory().catch((e) => a.setError(e.message))}
-            />
           )}
         </View>
+      )}
+      {topic && (
+        <TopicSheet
+          p={topic}
+          entry={tab === 'corner' ? 'corner' : 'contacts'}
+          onClose={() => setTopic(undefined)}
+        />
       )}
     </Page>
   );
@@ -281,7 +354,7 @@ const d = StyleSheet.create({
     gap: 8,
     borderRadius: 21,
     paddingHorizontal: 18,
-    minHeight: 38,
+    minHeight: 48,
   },
   tabActive: { backgroundColor: color.green },
   tabText: { color: color.muted, fontWeight: '600', fontSize: 14 },

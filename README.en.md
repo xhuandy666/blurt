@@ -4,6 +4,8 @@
 
 Call an English-speaking partner from your contacts. Each contact has an editable personality, voice and memory. OpenAI Realtime handles the live conversation by default. Ask for two short suggestions when you get stuck. After the call, open individual translations, listen to suggested expressions and redial to continue the conversation.
 
+New address books start with Milo. Visit The Corner to meet Andy, Tom, Leo, Iris and Maya or create a partner. A two-way call of at least three seconds adds the partner to Contacts. Undo the addition in the review or move the partner back later. From the profile, edit a memory or set its topic aside. Past call transcripts remain available.
+
 <img src="docs/assets/voicemate-demo.gif" width="280" alt="Dial a contact, ask for a hint and open a translation in the call review.">
 
 The demo shows the app using a simulated conversation.

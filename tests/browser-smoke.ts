@@ -100,9 +100,12 @@ try {
   await page.getByRole('button', { name: '编辑', exact: true }).click();
   await page.getByLabel('姓名', { exact: true }).fill('Milo Lee');
   await page.getByLabel('人设', { exact: true }).fill('Speak gently and ask about books.');
-  await page.getByLabel('记忆', { exact: true }).fill('喜欢听爵士乐');
   await page.getByRole('button', { name: '保存个人信息' }).click();
   await page.getByText('已保存，下次通话生效。').waitFor();
+  await page.getByRole('button', { name: '手动记一条' }).click();
+  await page.getByLabel('内容', { exact: true }).fill('喜欢听爵士乐');
+  await page.getByRole('button', { name: '保存记忆' }).click();
+  await page.getByText('喜欢听爵士乐', { exact: true }).waitFor();
   await page.reload();
   await page.getByText('喜欢听爵士乐').waitFor();
   await page.getByText('Speak gently and ask about books.').waitFor();
@@ -114,7 +117,8 @@ try {
   await page.getByRole('button', { name: '返回通讯录' }).click();
   await page.getByRole('button', { name: '拨给 Milo Lee' }).waitFor();
   await page.setViewportSize({ width: 1150, height: 800 });
-  await page.getByRole('button', { name: 'Iris 的个人信息' }).click();
+  await page.getByRole('button', { name: '街角', exact: true }).click();
+  await page.getByRole('button', { name: '看 Iris 简介' }).click();
   await page.getByRole('button', { name: '查看 Iris 的个人信息' }).click();
   await page.getByRole('heading', { name: '个人信息' }).waitFor();
   assert.equal(await page.getByText('喜欢听爵士乐').count(), 0);
@@ -126,7 +130,9 @@ try {
     .getByText('Milo', { exact: true })
     .waitFor();
   await page.goto(f.url);
-  await page.getByRole('button', { name: '拨给 Iris' }).click();
+  await page.getByRole('button', { name: '街角', exact: true }).click();
+  await page.getByRole('button', { name: '看 Iris 简介' }).click();
+  await page.getByRole('button', { name: '去打个招呼' }).click();
   await f.inbox.take('response.create');
   for (const socket of f.handle.wss.clients) socket.terminate();
   await page.getByText('通话连接已断开，可以重新拨号。').waitFor();
@@ -136,7 +142,9 @@ try {
       throw new DOMException('denied', 'NotAllowedError');
     };
   });
-  await page.getByRole('button', { name: '拨给 Leo' }).click();
+  await page.getByRole('button', { name: '街角', exact: true }).click();
+  await page.getByRole('button', { name: '看 Leo 简介' }).click();
+  await page.getByRole('button', { name: '去打个招呼' }).click();
   await page.getByText(/麦克风权限未开启/).waitFor();
   assert.deepEqual(errors, []);
   console.log(
