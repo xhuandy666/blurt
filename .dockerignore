@@ -3,6 +3,7 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !tsconfig.json
+!turbo.json
 !packages
 !packages/*
 !packages/*/package.json

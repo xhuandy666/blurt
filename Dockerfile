@@ -3,13 +3,12 @@ WORKDIR /app
 RUN npm install -g pnpm@11.25.0
 COPY . .
 RUN pnpm install --frozen-lockfile && pnpm --filter @voicemate/mobile build
+RUN pnpm exec turbo prune @voicemate/server --out-dir=/server-workspace
 
 FROM node:24-bookworm-slim AS server
 WORKDIR /app
 RUN npm install -g pnpm@11.25.0
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY packages/ packages/
-COPY apps/server/ apps/server/
+COPY --from=web /server-workspace/ ./
 RUN pnpm install --prod --frozen-lockfile
 
 FROM node:24-bookworm-slim
