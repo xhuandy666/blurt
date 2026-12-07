@@ -137,7 +137,8 @@ export default function CallPage() {
       </Page>
     );
   const duration = a.started ? Math.max(0, Math.floor((now - a.started) / 1000)) : 0;
-  const visible = a.lines
+  const recovered = a.localReview?.partner?.id === p.id ? a.localReview : undefined;
+  const visible = (active ? a.lines : (recovered?.lines ?? []))
     .filter((l) => (l.text || l.interrupted) && (sub === 0 || l.role === 'assistant'))
     .slice(-3);
   const peekable = active && sub === 2 && !!latest;
@@ -222,7 +223,7 @@ export default function CallPage() {
           connection={a.connection}
         />
       )}
-      {sub !== 2 && active && (
+      {sub !== 2 && (active || !!a.callError) && visible.length > 0 && (
         <View style={styles.captions}>
           {visible.map((line) => (
             <View
@@ -230,7 +231,8 @@ export default function CallPage() {
               style={{ alignSelf: line.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '92%' }}
             >
               <Txt small>{line.role === 'user' ? '我' : p.name}</Txt>
-              <Txt>{line.text || '（已打断）'}</Txt>
+              <Txt>{line.text || '（未收齐）'}</Txt>
+              {!active && (!line.final || line.interrupted) && <Txt small>未收齐</Txt>}
             </View>
           ))}
         </View>
@@ -308,13 +310,18 @@ export default function CallPage() {
       ) : (
         <>
           {!!a.callError && <Text style={s.notice}>{a.callError}</Text>}
+          {!!a.callError && !!recovered?.lines.length && <Txt small>已收到的原话可以在复盘里查看。</Txt>}
           <View style={s.row}>
-            <Act label="重新接通" kind="primary" onPress={() => a.dial(p, a.mode)} />
-            {!!a.lastSession && (
+            <Act
+              label="重新接通"
+              kind="primary"
+              onPress={() => a.dial(p, a.mode, { entryPoint: 'redial' })}
+            />
+            {!!recovered && (
               <Act
                 label="先看复盘"
                 onPress={() =>
-                  router.replace({ pathname: '/review/[sessionId]', params: { sessionId: a.lastSession } })
+                  router.replace({ pathname: '/review/[sessionId]', params: { sessionId: recovered.id } })
                 }
               />
             )}

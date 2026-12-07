@@ -48,6 +48,7 @@ export const memoryDraft = z.object({
   sensitivity,
 });
 export const memoryChange = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('clear'), revision: z.number().int().nonnegative() }),
   memoryDraft.extend({ action: z.literal('add'), revision: z.number().int().nonnegative() }),
   memoryDraft.extend({ action: z.literal('edit'), id: short, revision: z.number().int().nonnegative() }),
   z.object({ action: z.enum(['mute', 'restore']), id: short, revision: z.number().int().nonnegative() }),
@@ -226,7 +227,7 @@ export interface CallSnapshot {
 export interface ReviewData {
   id: string;
   snapshot: CallSnapshot | null;
-  messages: { id: string; role: string; content: string; status: string }[];
+  messages: { id: string; ordinal?: number; role: string; content: string; status: string }[];
   jobs: { kind: JobKind; state: 'pending' | 'running' | 'completed' | 'failed'; error: string | null }[];
   points: string[];
   understoodEchoZh?: string | null;

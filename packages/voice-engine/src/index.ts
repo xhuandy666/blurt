@@ -245,7 +245,12 @@ export class OpenAIRealtime implements VoiceProvider {
     if (!r || (e.response_id ?? e.response?.id) !== r.id) return;
     if (e.type === 'response.done') {
       r.generating = false;
-      if (e.response.status === 'failed') this.hooks.fail('Realtime 生成失败，请检查账户额度及模型配置。');
+      if (e.response.status === 'failed') {
+        const code = String(e.response.status_details?.error?.code ?? 'generation_failed')
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .slice(0, 80);
+        this.hooks.fail('Realtime 生成失败（' + code + '），请检查账户额度及模型配置。');
+      }
       return;
     }
     if (r.interrupted) return;

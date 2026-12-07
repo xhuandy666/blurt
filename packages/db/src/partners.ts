@@ -107,6 +107,15 @@ async function insertManual(
     kind === 'ongoing' ? Date.now() + 10 * day : null,
   );
 }
+async function clearPartnerMemory(tx: Executor, id: string) {
+  await rows(tx, 'DELETE FROM memory_items WHERE persona=?', id);
+  await rows(tx, 'DELETE FROM persona_memories WHERE persona=?', id);
+  await rows(
+    tx,
+    `UPDATE partner_state SET micro=NULL,cutoff=max(cutoff,(SELECT coalesce(max(rowid),0) FROM sessions WHERE persona=?1)),generation=generation+1,revision=revision+1 WHERE persona=?1`,
+    id,
+  );
+}
 // The same guarded statements settle a normal hangup and an interrupted gateway once.
 export function settleCall(id: string, reason: string, eligible?: boolean): InStatement[] {
   return [
@@ -248,7 +257,7 @@ export function partnerStore(client: Client) {
     return (
       await rows(
         client,
-        `SELECT p.body,state.*,s.started,
+        `SELECT p.body,state.*,s.started,s.id AS session_id,
         CASE WHEN s.rowid>state.cutoff AND NOT EXISTS(SELECT 1 FROM memory_items i WHERE i.persona=p.id AND i.muted=1)
              THEN json_extract(u.points,'$[0]') END AS preview
         FROM personas p JOIN partner_state state ON state.persona=p.id
@@ -264,7 +273,11 @@ export function partnerStore(client: Client) {
             lastCall:
               r.started == null
                 ? null
-                : { started: Number(r.started), preview: r.preview == null ? null : String(r.preview) },
+                : {
+                    id: String(r.session_id),
+                    started: Number(r.started),
+                    preview: r.preview == null ? null : String(r.preview),
+                  },
           }
         : {}),
     }));
@@ -326,6 +339,10 @@ export function partnerStore(client: Client) {
       const [r] = await rows(tx, selectPartner + ' AND p.id=?', id);
       if (!r) return 'missing';
       if (Number(r.revision) !== change.revision) return 'conflict';
+      if (change.action === 'clear') {
+        await clearPartnerMemory(tx, id);
+        return 'saved';
+      }
       const items = (await rows(tx, 'SELECT * FROM memory_items WHERE persona=?', id)).map(item);
       if (change.action === 'add') {
         if (items.some((m) => m.muted && related(keys(m), [normalized(change.contentZh)]))) return 'conflict';
@@ -437,16 +454,7 @@ export function partnerStore(client: Client) {
         "UPDATE partner_state SET place='directory',relation_version=relation_version+1,promotion=NULL WHERE persona=?",
         id,
       );
-      if (change.clearMemory) {
-        await rows(tx, 'DELETE FROM memory_items WHERE persona=?', id);
-        await rows(tx, 'DELETE FROM persona_memories WHERE persona=?', id);
-        await rows(
-          tx,
-          `UPDATE partner_state SET micro=NULL,cutoff=(SELECT coalesce(max(rowid),0) FROM sessions WHERE persona=?1),
-          generation=generation+1,revision=revision+1 WHERE persona=?1`,
-          id,
-        );
-      }
+      if (change.clearMemory) await clearPartnerMemory(tx, id);
       return 'saved';
     });
   }
@@ -568,6 +576,17 @@ export async function applyProposal(
           ? Date.parse(candidate.expiresOn + 'T23:59:59Z')
           : date + 10 * day;
     const memoryId = current ? String(current.id) : randomUUID();
+    // Before replacing a legacy item, capture only its most recent attributable
+    // wording. Historical releases did not retain all contributing messages.
+    if (current?.source) {
+      await rows(
+        tx,
+        `INSERT OR IGNORE INTO memory_evidence SELECT id,source,coalesce(message,''),source_row,
+      json_object('topic',zh,'aliases',json('[]'),'zh',zh,'en',en,'kind',kind,'sensitivity',sensitivity,'date',date,'expires',expires)
+      FROM memory_items WHERE id=? AND EXISTS(SELECT 1 FROM sessions WHERE id=memory_items.source)`,
+        memoryId,
+      );
+    }
     await rows(
       tx,
       `INSERT INTO memory_items(id,persona,zh,en,kind,sensitivity,date,expires,topic,aliases,source,message,source_row)
@@ -587,6 +606,24 @@ export async function applyProposal(
       job.session,
       candidate.sourceMessageId,
       seq,
+    );
+    await rows(
+      tx,
+      'INSERT OR REPLACE INTO memory_evidence VALUES(?,?,?,?,?)',
+      memoryId,
+      job.session,
+      candidate.sourceMessageId,
+      seq,
+      JSON.stringify({
+        topic: candidate.topic,
+        aliases: candidate.aliases,
+        zh: candidate.contentZh,
+        en: candidate.contentEn,
+        kind: candidate.kind,
+        sensitivity: candidate.sensitivity,
+        date,
+        expires,
+      }),
     );
     const [updated] = await rows(tx, 'SELECT * FROM memory_items WHERE id=?', memoryId);
     await rows(tx, 'UPDATE memory_items SET screened_generation=? WHERE id=?', proposal.revision, memoryId);

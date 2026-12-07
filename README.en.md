@@ -22,7 +22,7 @@ docker compose up -d --build --wait
 
 Open the contact list on the same computer, enter the access token in Settings, allow microphone access and call Milo. An API key with Realtime access is sufficient for the default call. Hints, reviews and expression playback use additional model endpoints. [Open Blurt locally](http://127.0.0.1:8787)
 
-After a tagged release, set `VOICEMATE_IMAGE=ghcr.io/xhuandy666/blurt:<release-tag>` in `.env` and run `docker compose pull app && docker compose up -d --no-build --wait`. A private package requires a registry login with package read access. Compose binds the gateway to loopback. Its named volume at `/app/data` contains conversation history, contact memory, cached clips and the encryption key. Keep the same Compose project name across upgrades. Stop the service before backing up the entire volume. `docker compose down` preserves it.
+After a tagged release, set `VOICEMATE_IMAGE=ghcr.io/xhuandy666/blurt:<release-tag>` in `.env` and run `docker compose pull app && docker compose up -d --no-build --wait`. A private package requires a registry login with package read access. Compose binds the gateway to loopback. Its named volume at `/app/data` contains conversation history, contact memory, cached clips and the encryption key. Keep the same Compose project name across upgrades. Stop the gateway before backing up the volume and its exact image. Restore into a new volume using the paired image. [Upgrade and recovery runbook (Chinese)](docs/Blurt-升级与回退.md)
 
 ## Connect a phone over HTTPS
 
@@ -56,7 +56,7 @@ Clients send 24 kHz mono PCM. The gateway loads the contact's memory and handles
 
 With Node 24 and pnpm 11.25.0, run `pnpm install --frozen-lockfile`, `pnpm build` and `pnpm start`. Run `pnpm typecheck`, `pnpm test` and `pnpm test:browser` for the protocol and Chrome checks. The tests use temporary databases, simulated providers and a fake microphone.
 
-**Android.** Download the arm64 APK from a tagged release and allow installation from the app opening the file. For subsequent releases use `adb install -r VoiceMate-arm64.apk`. The package ID and signing certificate must match the installed build. A previous debug-signed package needs a separate migration. For a fork, configure the base64 PKCS#12 keystore as `ANDROID_KEYSTORE_BASE64` and its password as `ANDROID_SIGNING_PASSWORD`. Use the alias `voicemate-release` and the same password for key and store. Keep a secure backup for upgrades.
+**Android.** Download the arm64 APK from a tagged release and allow installation from the app opening the file. For subsequent releases use `adb install -r Blurt-arm64.apk`. The package ID and signing certificate must match the installed build. A previous debug-signed package needs a separate migration. For a fork, configure the base64 PKCS#12 keystore as `ANDROID_KEYSTORE_BASE64` and its password as `ANDROID_SIGNING_PASSWORD`. Use the alias `voicemate-release` and the same password for key and store. Keep a secure backup for upgrades.
 
 **iOS.** The release includes an unsigned device IPA. Re-sign it with your Apple development certificate and a provisioning profile covering the device and app ID before installing. Alternatively, on a Mac with full Xcode, run `pnpm exec expo prebuild --platform ios` in `apps/mobile`, open the generated workspace, select your signing team and run the Release scheme on the paired iPhone. Safari also supports Add to Home Screen on the HTTPS deployment.
 

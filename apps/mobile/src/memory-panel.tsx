@@ -24,7 +24,8 @@ export function MemoryPanel({
     [sensitive, setSensitive] = useState(true),
     [saving, setSaving] = useState(false),
     [version, setVersion] = useState(0),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [clearing, setClearing] = useState(false);
   const items = data.items ?? [],
     muted = items.filter((m) => m.muted);
   function edit(m?: MemoryItem) {
@@ -46,6 +47,7 @@ export function MemoryPanel({
       );
       onSaved(p);
       setForm(undefined);
+      setClearing(false);
       onError('');
     } catch (e) {
       setError((e as Error).message);
@@ -111,6 +113,35 @@ export function MemoryPanel({
           />
           {closed && muted.map(row)}
         </>
+      )}
+      <Act
+        label="清空这位伙伴的记忆"
+        disabled={saving}
+        onPress={() => {
+          setVersion(data.memory.revision);
+          setError('');
+          setClearing(true);
+        }}
+      />
+      {clearing && (
+        <Sheet
+          onClose={() => {
+            if (!saving) setClearing(false);
+          }}
+        >
+          <Title>清空 {data.persona.name} 的记忆？</Title>
+          <Txt>近期动态、长期默契和已翻篇的话题都会删除。伙伴关系、历史通话和表达本会保留。</Txt>
+          {!!error && <Txt>{error}</Txt>}
+          <View style={s.row}>
+            <Act disabled={saving} label="取消" onPress={() => setClearing(false)} />
+            <Act
+              disabled={saving}
+              kind="end"
+              label="确认清空记忆"
+              onPress={() => void send({ action: 'clear', revision: version })}
+            />
+          </View>
+        </Sheet>
       )}
       {form && (
         <Sheet onClose={() => setForm(undefined)}>

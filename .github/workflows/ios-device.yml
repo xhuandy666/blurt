@@ -38,17 +38,19 @@ jobs:
         run: |
           xcodebuild -quiet -workspace Blurt.xcworkspace -scheme Blurt \
             -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/VoiceMateBuild" \
+            -derivedDataPath "$RUNNER_TEMP/BlurtBuild" \
             CODE_SIGNING_ALLOWED=NO build
-          app="$RUNNER_TEMP/VoiceMateBuild/Build/Products/Release-iphoneos/Blurt.app"
+          app="$RUNNER_TEMP/BlurtBuild/Build/Products/Release-iphoneos/Blurt.app"
           test -s "$app/main.jsbundle"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = dev.voicemate.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Info.plist")" = Blurt
           mkdir -p "$RUNNER_TEMP/package/Payload"
           ditto "$app" "$RUNNER_TEMP/package/Payload/Blurt.app"
           cd "$RUNNER_TEMP/package"
-          ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/VoiceMate-unsigned.ipa"
+          ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/Blurt-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
-          name: VoiceMate-unsigned-device
-          path: VoiceMate-unsigned.ipa
+          name: Blurt-unsigned-device
+          path: Blurt-unsigned.ipa
           if-no-files-found: error
           retention-days: 14

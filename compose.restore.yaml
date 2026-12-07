@@ -1,0 +1,4 @@
+volumes:
+  data:
+    external: true
+    name: ${BLURT_RESTORE_VOLUME:?Set the name of a restored volume}

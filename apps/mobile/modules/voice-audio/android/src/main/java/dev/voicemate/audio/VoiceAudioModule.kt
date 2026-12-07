@@ -23,6 +23,7 @@ class VoiceAudioModule : Module() {
   private var capture: AudioRecord? = null
   private var track: AudioTrack? = null
   private var manager: AudioManager? = null
+  private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
   private var oldMode = AudioManager.MODE_NORMAL
   private var oldSpeaker = false
   private var routed = false
@@ -106,6 +107,19 @@ class VoiceAudioModule : Module() {
     oldMode = am.mode
     oldSpeaker = am.isSpeakerphoneOn
     try {
+      val listener = object : AudioManager.OnAudioFocusChangeListener {
+        override fun onAudioFocusChange(change: Int) {
+          if (change != AudioManager.AUDIOFOCUS_LOSS && change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) return
+          synchronized(lock) {
+            if (focusListener !== this) return
+            stopAudio()
+            sendEvent("audioError", mapOf("message" to "系统已中断音频，返回后可查看原话或重新接通。"))
+          }
+        }
+      }
+      focusListener = listener
+      check(am.requestAudioFocus(listener, AudioManager.STREAM_VOICE_CALL,
+        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { "音频正在被系统占用，请稍后再试。" }
       am.mode = AudioManager.MODE_IN_COMMUNICATION
       val hasHeadset =
         am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
@@ -316,6 +330,9 @@ class VoiceAudioModule : Module() {
     track?.release()
     track = null
     manager?.let {
+      val listener = focusListener
+      focusListener = null
+      if (listener != null) it.abandonAudioFocus(listener)
       deviceCallback?.let { callback -> it.unregisterAudioDeviceCallback(callback) }
       deviceCallback = null
       if (routed && Build.VERSION.SDK_INT >= 31) it.clearCommunicationDevice()

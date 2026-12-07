@@ -16,7 +16,7 @@ Milo 默认使用慢聊。在「通讯录 → Milo 的个人信息 → 编辑」
 2. 从源码运行 `docker compose up -d --build --wait`。若使用已发布的镜像，在 `.env` 设置 `VOICEMATE_IMAGE=ghcr.io/xhuandy666/blurt:<完整发布标签>`，然后运行 `docker compose pull app && docker compose up -d --no-build --wait`。私有镜像需要先登录 GHCR 并具备包读取权限。
 3. 在同一台电脑打开通讯录，在设置里输入访问口令，允许麦克风，拨给 Milo。需要换本机端口时设置 `VOICEMATE_PORT`。默认端口为 8787。[打开本机通话页](http://127.0.0.1:8787)
 
-单网关进程提供网页和语音服务。Compose 命名卷挂载到 `/app/data`，保存数据库、加密密钥、伙伴记忆及朗读缓存。升级时沿用同一个 Compose 项目名。`docker compose down` 保留数据卷。备份时先停止网关并复制整个卷。
+单网关进程提供网页和语音服务。Compose 命名卷挂载到 `/app/data`，保存数据库、加密密钥、伙伴记忆及朗读缓存。升级时沿用同一个 Compose 项目名。`docker compose down` 保留数据卷。升级前停机备份整个卷和当前镜像，恢复时使用新卷。[升级与回退手册](docs/Blurt-升级与回退.md)
 
 ### 手机 HTTPS 和局域网
 
@@ -121,7 +121,7 @@ pnpm test:browser
 
 在 Actions 中手动运行 **Release candidate** 可验证 amd64、arm64 两种镜像，并下载签名的 arm64 APK 和未签名的设备 IPA。推送形如 `v0.1.0-rc.1` 或 `v0.1.0` 的版本标签后，工作流把已测镜像发到 GHCR，并将两个安装包附到对应的 GitHub Release。RC 标签发布为预发布版。[构建记录](https://github.com/xhuandy666/blurt/actions/workflows/release.yml) · [版本下载](https://github.com/xhuandy666/blurt/releases)
 
-Android 首次安装使用 `adb install VoiceMate-arm64.apk`，后续同签名版本可用 `adb install -r VoiceMate-arm64.apk` 覆盖升级。已安装模板调试签名版的设备无法直接覆盖为发布签名版。标签会生成递增的版本号，同一版本的正式版可覆盖候选版。
+Android 首次安装使用 `adb install Blurt-arm64.apk`，后续同签名版本可用 `adb install -r Blurt-arm64.apk` 覆盖升级。已安装模板调试签名版的设备无法直接覆盖为发布签名版。标签会生成递增的版本号，同一版本的正式版可覆盖候选版。
 
 独立维护此项目时，将自有 PKCS#12 签名库以 Base64 保存为仓库 Actions Secret `ANDROID_KEYSTORE_BASE64`，将口令存为 `ANDROID_SIGNING_PASSWORD`。使用别名 `voicemate-release` 并令私钥口令与签名库口令一致。请在仓库外妥善备份这两项，后续升级需要相同的签名身份。
 
@@ -143,7 +143,7 @@ USB 调试时可运行 `adb reverse tcp:8787 tcp:8787`，在 App 设置填写 `h
 
 在安装完整 Xcode 和 CocoaPods 的 Mac 上配对 iPhone，启用开发者模式。在 `apps/mobile` 执行 `pnpm exec expo prebuild --platform ios`，打开生成的 `ios/Blurt.xcworkspace`，为 Blurt target 选择自己的签名团队。选择设备并用 Xcode 运行，或执行 `pnpm exec expo run:ios --device --configuration Release`。开发者账户如要求唯一的 Bundle ID，可在本地配置后重新生成工程。手机端填入与 Safari 相同的 HTTPS 网关。
 
-也可以在仓库的 Actions 页面手动运行 **Build iOS device IPA**。成功后下载 `VoiceMate-unsigned-device`，解压得到带 JS 资源的 `VoiceMate-unsigned.ipa`，用自己的 Apple 开发签名重签后安装。[iOS 设备构建](https://github.com/xhuandy666/blurt/actions/workflows/ios-device.yml)
+也可以在仓库的 Actions 页面手动运行 **Build iOS device IPA**。成功后下载 `Blurt-unsigned-device`，解压得到带 JS 资源的 `Blurt-unsigned.ipa`，用自己的 Apple 开发签名重签后安装。[iOS 设备构建](https://github.com/xhuandy666/blurt/actions/workflows/ios-device.yml)
 
 ### 五分钟真机验收
 
@@ -153,7 +153,7 @@ Android APK、iPhone 主屏幕 PWA、iOS 自签 App 分别操作一次，记录�
 
 | 位置 | 功能 |
 | --- | --- |
-| `apps/mobile` | 四个 Expo Router 页面、Web AudioWorklet、Android AudioRecord/AudioTrack、iOS AVAudioEngine 和 24 kHz 双工 PCM 通话 |
+| `apps/mobile` | Expo Router 页面、Web AudioWorklet、Android AudioRecord/AudioTrack、iOS AVAudioEngine 和 24 kHz 双工 PCM 通话 |
 | `apps/server` | Hono HTTP/WS、访问口令、连接与挂断收尾、PWA 静态资源 |
 | `packages/voice-engine` | Realtime 适配器、句末识别、LLM 流式意群切分、OpenAI / Edge 合成、播放打断 |
 | `packages/shared`、`packages/persona`、`packages/db` | 共享事件与验证、室友人设、SQLite 和 Drizzle |

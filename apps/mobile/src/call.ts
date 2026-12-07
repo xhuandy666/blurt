@@ -34,6 +34,8 @@ export class Call {
   private activeReply?: string;
   private cancelled = new Set<string>();
   private deadline?: ReturnType<typeof setTimeout>;
+  private heartbeat?: ReturnType<typeof setInterval>;
+  private lastEvent = 0;
   private started = performance.now();
   private measuredReply?: string;
   private firstPacketAt = 0;
@@ -49,6 +51,7 @@ export class Call {
     personaId = 'milo',
     mode: 'native' | 'cascade' = 'native',
     options: DialOptions = {},
+    previousSessionId?: string,
   ) {
     try {
       this.hooks.phase('connecting');
@@ -95,6 +98,7 @@ export class Call {
           token,
           audioConfig,
           supportsHintReceipts: true,
+          previousSessionId,
           ...options,
         });
       ws.onmessage = ({ data }) => {
@@ -126,6 +130,7 @@ export class Call {
   }
   private receive(e: ServerEvent) {
     if (this.released) return;
+    this.lastEvent = performance.now();
     if (e.type === 'error') {
       this.fail(e.message);
       return;
@@ -150,6 +155,14 @@ export class Call {
     switch (e.type) {
       case 'session.ready':
         this.ready = true;
+        if (e.heartbeat && !this.heartbeat) {
+          this.heartbeat = setInterval(() => {
+            if (this.ended) return;
+            if (performance.now() - this.lastEvent > 15000)
+              this.fail('网络连接已中断，可以查看原话或重新接通。');
+            else this.send({ type: 'session.ping' });
+          }, 5000);
+        }
         clearTimeout(this.deadline);
         this.cascade = e.providerMode === 'cascade';
         this.hintReceipts = !!e.hintReceipts;
@@ -267,6 +280,9 @@ export class Call {
     this.ended = true;
     this.audio?.close();
     if (reason === 'hangup') this.hooks.hangingUp();
+    else if (reason === 'navigation') this.hooks.error('离开通话后已挂断。');
+    else if (reason === 'background')
+      this.hooks.error('通话因切到后台或设备中断而结束，可以查看原话或重新接通。');
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.send({ type: 'session.end' });
       clearTimeout(this.deadline);
@@ -282,6 +298,7 @@ export class Call {
   private release() {
     if (this.released) return;
     this.released = true;
+    clearInterval(this.heartbeat);
     clearTimeout(this.deadline);
     this.audio?.close();
     this.ws?.close();

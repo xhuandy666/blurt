@@ -106,6 +106,7 @@ export default function Home() {
       ? a.personas.filter((p) => group === '全部' || (p.group ?? '日常闲聊') === group)
       : visible;
   const active = pool.find((p) => p.id === selected) ?? pool[0];
+  const recentId = a.history.find((h) => h.id === recent)?.id ?? a.history[0]?.id;
   const tabs = [
     ['contacts', '通讯录', 'users'],
     ['recent', '最近通话', 'clock'],
@@ -312,9 +313,9 @@ export default function Home() {
               />
             )}
           </View>
-          {wide && a.history.length > 0 && (
+          {wide && !!recentId && (
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Review key={recent || a.history[0].id} id={recent || a.history[0].id} embedded />
+              <Review key={recentId} id={recentId} embedded />
             </View>
           )}
         </View>

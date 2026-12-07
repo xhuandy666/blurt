@@ -3,6 +3,7 @@ import { Platform, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { Scope } from '@voicemate/shared';
 import { api, validateOrigin } from '../src/connection';
+import { LineCheck } from '../src/line-check';
 import { useVoice } from '../src/state';
 import { Page, Title, Txt, Act, Back, Field, s } from '../src/ui';
 const services: Record<Scope, string> = {
@@ -114,6 +115,7 @@ export default function Settings() {
     <Page>
       <Back onPress={() => router.replace('/')} />
       <Title>设置</Title>
+      <LineCheck />
       {!!a.error && <Text style={s.notice}>{a.error}</Text>}
       <View style={s.card}>
         <Text style={s.headline}>自托管服务</Text>
@@ -132,12 +134,7 @@ export default function Settings() {
           />
         )}
         <Field label="访问口令" secret value={token} onChange={setToken} />
-        <Act
-          label="保存并连接"
-          kind="primary"
-          disabled={busy || !a.loaded}
-          onPress={() => void connect()}
-        />
+        <Act label="保存并连接" kind="primary" disabled={busy || !a.loaded} onPress={() => void connect()} />
         {!!msg && <Txt small>{msg}</Txt>}
       </View>
       {profiles && (
@@ -156,9 +153,19 @@ export default function Settings() {
           <ServiceEditor key={scope} profiles={profiles} scope={scope} onSaved={setProfiles} />
         </View>
       )}
-      <Txt small>
-        通话音频会发送至所选实时或语音识别服务。自托管服务器保存双方原话、简报和表达卡，复盘模型会收到相关文本。麦克风原始录音仅在通话时处理。
-      </Txt>
+      <View style={s.card}>
+        <Text style={s.headline}>我的数据</Text>
+        <Txt small>
+          通话音频经自托管网关送往所选语音服务。Blurt
+          不保存麦克风录音。求助、翻译和复盘会将相关文字发送给配置的模型。
+        </Txt>
+        <Txt small>
+          原话、伙伴记忆、表达本和朗读缓存在网关的 SQLite
+          数据库里。可以在伙伴资料中管理记忆，在通话复盘里删除记录。
+        </Txt>
+        <Act label="导出个人表达本" onPress={() => router.push('/expressions')} />
+        <Txt small>整库备份由部署者停机保存数据卷，包含数据库和旁边的密钥文件。</Txt>
+      </View>
     </Page>
   );
 }

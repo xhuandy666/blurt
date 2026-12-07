@@ -36,6 +36,7 @@ export function apiRoutes(
     bodyLimit({ maxSize: c.req.path.endsWith('/profile') ? 128000 : 32000 })(c, next),
   );
   api.use('*', async (c, next) => {
+    c.header('Cache-Control', 'private, no-store');
     const origin = c.req.header('origin');
     if (origin && new URL(origin).host !== new URL(c.req.url).host)
       return c.json({ error: '来源不匹配' }, 403);
@@ -128,7 +129,9 @@ export function apiRoutes(
         'Content-Type': 'audio/wav',
         'Cache-Control': 'private, no-store',
       });
-    } catch {
+    } catch (e) {
+      if (e instanceof Error && e.message === 'busy')
+        return c.json({ error: '有通话或试音正在进行，请结束后试听。' }, 409);
       return c.json({ error: '暂时无法试听，请检查音色和语音服务配置。' }, 502);
     }
   });
@@ -150,6 +153,11 @@ export function apiRoutes(
   api.get('/sessions/:id', async (c) => {
     const row = await db.read(c.req.param('id'));
     return row ? c.json(row) : c.json({ error: '找不到通话' }, 404);
+  });
+  api.delete('/sessions/:id', async (c) => {
+    const result = await db.deleteSession(c.req.param('id'));
+    if (result === 'active') return c.json({ error: '这通电话正在收尾，请挂断后再删除。' }, 409);
+    return c.body(null, 204);
   });
   api.post('/sessions/:id/end', async (c) => {
     const id = c.req.param('id');

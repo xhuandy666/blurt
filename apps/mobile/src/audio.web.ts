@@ -45,6 +45,9 @@ export class CallAudio {
     navigator.mediaDevices.addEventListener?.('devicechange', this.refreshOutput);
   }
 
+  prepareOutput() {
+    return this.ctx.resume();
+  }
   async open() {
     const resume = this.ctx.resume(); // Called directly inside the dial gesture.
     const [stream] = await Promise.all([

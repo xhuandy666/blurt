@@ -85,11 +85,14 @@ jobs:
           export ANDROID_KEYSTORE="$RUNNER_TEMP/voicemate-release.p12"
           trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
           printf '%s' "${ANDROID_KEYSTORE_BASE64:?Configure the release signing secrets}" | base64 -d > "$ANDROID_KEYSTORE"
-          bash scripts/sign-android.sh apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk VoiceMate-arm64.apk
+          bash scripts/sign-android.sh apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk Blurt-arm64.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging Blurt-arm64.apk > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "^package: name='dev.voicemate.app'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "^application-label:'Blurt'" "$RUNNER_TEMP/apk-badging.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: VoiceMate-Android
-          path: VoiceMate-arm64.apk
+          name: Blurt-Android
+          path: Blurt-arm64.apk
           retention-days: 7
   ios:
     needs: verify
@@ -128,9 +131,9 @@ jobs:
           args=()
           if [[ "$tag" == *-rc.* ]]; then args+=(--prerelease); fi
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "VoiceMate $tag" --generate-notes "${args[@]}"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Blurt $tag" --generate-notes "${args[@]}"
           fi
-          for asset in artifacts/VoiceMate-Android/*.apk artifacts/VoiceMate-unsigned-device/*.ipa; do
+          for asset in artifacts/Blurt-Android/*.apk artifacts/Blurt-unsigned-device/*.ipa; do
             test -s "$asset"
             existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
             if ! grep -Fxq "$(basename "$asset")" <<< "$existing"; then

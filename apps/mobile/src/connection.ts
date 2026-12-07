@@ -46,6 +46,14 @@ export async function saveConnection(c: Connection) {
   if (Platform.OS === 'web') sessionStorage.setItem(key, json);
   else await SecureStore.setItemAsync(key, json);
 }
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(c: Connection, path: string, init: RequestInit = {}): Promise<T> {
   if (!c.origin) throw Error('请先在设置中连接自托管服务。');
   const res = await fetch(c.origin + '/api' + path, {
@@ -57,6 +65,6 @@ export async function api<T>(c: Connection, path: string, init: RequestInit = {}
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Error(data.error || '服务请求失败（' + res.status + '）。');
+  if (!res.ok) throw new ApiError(res.status, data.error || '服务请求失败（' + res.status + '）。');
   return data;
 }

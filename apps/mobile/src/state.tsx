@@ -3,7 +3,14 @@ import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import type { BookStats, Persona, DialOptions, ServerEvent, Suggestion } from '@voicemate/shared';
 import { Call, type Phase } from './call';
-import { api, initialConnection, readConnection, saveConnection, type Connection } from './connection';
+import {
+  ApiError,
+  api,
+  initialConnection,
+  readConnection,
+  saveConnection,
+  type Connection,
+} from './connection';
 export type Line = Extract<ServerEvent, { type: 'transcript' }>;
 export type HistoryEntry = {
   id: string;
@@ -14,7 +21,7 @@ export type HistoryEntry = {
   portraitId?: string;
   preview?: string;
 };
-type Partner = Persona & { lastCall?: { started: number; preview: string | null } | null };
+type Partner = Persona & { lastCall?: { id?: string; started: number; preview: string | null } | null };
 type Health = {
   requiresToken: boolean;
   available: { native: boolean; cascadeEdge: boolean; cascadeOpenAI: boolean };
@@ -47,6 +54,15 @@ function useAppModel() {
     session = useRef(''),
     seq = useRef(0),
     lastLevel = useRef(0);
+  const previousReview = useRef<{ id: string; partner?: Persona; lines: Line[] } | undefined>(undefined);
+  const diagnostic = useRef(false);
+  const claimDiagnostic = useCallback(() => {
+    if (diagnostic.current || call.current) return;
+    diagnostic.current = true;
+    return () => {
+      diagnostic.current = false;
+    };
+  }, []);
   useEffect(() => {
     let alive = true;
     readConnection()
@@ -73,7 +89,7 @@ function useAppModel() {
       ]);
       if (version !== seq.current) return;
       setHealth(h);
-      setBookStats(book);
+      if (book) setBookStats(book);
       setPersonas(ps);
       setHistory(hs.sessions);
       setCursor(hs.nextCursor);
@@ -81,9 +97,16 @@ function useAppModel() {
     } catch (e) {
       if (version === seq.current) {
         setHealth(undefined);
-        setBookStats(undefined);
-        setPersonas([]);
-        setHistory([]);
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          setBookStats(undefined);
+          setPersonas([]);
+          setHistory([]);
+          setCursor(null);
+          setLines([]);
+          setPartner(undefined);
+          previousReview.current = undefined;
+          session.current = '';
+        }
         setError((e as Error).message);
       }
     }
@@ -97,8 +120,13 @@ function useAppModel() {
   useEffect(() => {
     const leave = () => call.current?.hangup('background');
     if (Platform.OS === 'web') {
+      const hide = () => {
+        if (document.hidden && call.current?.audioOpened) leave();
+      };
+      document.addEventListener('visibilitychange', hide);
       window.addEventListener('pagehide', leave);
       return () => {
+        document.removeEventListener('visibilitychange', hide);
         window.removeEventListener('pagehide', leave);
         leave();
       };
@@ -120,7 +148,7 @@ function useAppModel() {
   const canCall = (p: Persona, m: 'native' | 'cascade') =>
     !!health?.available[m === 'native' ? 'native' : p.tts === 'edge' ? 'cascadeEdge' : 'cascadeOpenAI'];
   function dial(p: Persona, m = p.mode, options: DialOptions = {}) {
-    if (call.current) return;
+    if (call.current || diagnostic.current) return;
     if (health && !canCall(p, m)) {
       setError(
         m === 'native'
@@ -132,6 +160,8 @@ function useAppModel() {
       router.push('/settings');
       return;
     }
+    if (session.current) previousReview.current = { id: session.current, partner, lines };
+    const previousSessionId = previousReview.current?.id;
     setCallError('');
     setPartner(p);
     setMode(m);
@@ -169,6 +199,7 @@ function useAppModel() {
           }
         },
         ready(id) {
+          previousReview.current = undefined;
           session.current = id;
           setStarted(Date.now());
         },
@@ -197,7 +228,7 @@ function useAppModel() {
         transcript(e) {
           setLines((old) => {
             const i = old.findIndex((l) => l.messageId === e.messageId);
-            if (i < 0) return [...old, e];
+            if (i < 0) return [...old, e].sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
             const rows = [...old];
             rows[i] = e;
             return rows;
@@ -208,13 +239,37 @@ function useAppModel() {
     );
     call.current = current;
     // Unlock Web Audio during the user's press, before Router mounts the call screen.
-    void current.dial(connection.token, p.id, m, options);
+    void current.dial(connection.token, p.id, m, options, previousSessionId);
     if (pathname !== '/call/' + p.id)
       router.navigate({ pathname: '/call/[personaId]', params: { personaId: p.id } });
   }
+  const forgetSession = useCallback((id: string) => {
+    ++seq.current;
+    setHistory((old) => old.filter((h) => h.id !== id));
+    setPersonas((old) => old.map((p) => (p.lastCall?.id === id ? { ...p, lastCall: null } : p)));
+    if (previousReview.current?.id === id) previousReview.current = undefined;
+    if (session.current === id) {
+      session.current = '';
+      setLines([]);
+      setCallError('');
+      setHeardReply('');
+    }
+  }, []);
   async function connect(c: Connection) {
     await api(c, '/personas');
     await saveConnection(c);
+    if (c.origin !== connection.origin || c.token !== connection.token) {
+      previousReview.current = undefined;
+      ++seq.current;
+      session.current = '';
+      setLines([]);
+      setHistory([]);
+      setPersonas([]);
+      setPartner(undefined);
+      setCursor(null);
+      setBookStats(undefined);
+      setCallError('');
+    }
     setConnection(c);
     setError('');
   }
@@ -232,7 +287,10 @@ function useAppModel() {
   }
   return {
     callError,
+    claimDiagnostic,
+    forgetSession,
     lastSession: session.current,
+    localReview: session.current ? { id: session.current, partner, lines } : previousReview.current,
     connection,
     connect,
     loaded,

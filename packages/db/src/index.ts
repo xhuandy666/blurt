@@ -1,3 +1,4 @@
+import { deleteSession, retentionTables } from './deletion.ts';
 import { expressionTables, expressionStore } from './expressions.ts';
 import { partnerTables, settleCall } from './partners.ts';
 import { learningStore, learningTables, queueJobs } from './learning.ts';
@@ -47,6 +48,7 @@ export async function openStore(path: string) {
     ${learningTables}
     ${partnerTables}
     ${expressionTables}
+    ${retentionTables}
   `);
   for (const row of (await client.execute('SELECT id FROM sessions WHERE ended IS NULL')).rows) {
     const id = String(row.id);
@@ -56,11 +58,13 @@ export async function openStore(path: string) {
   const operations = {
     ...learningStore(client),
     ...expressionStore(client),
+    deleteSession: (id: string) => deleteSession(client, id),
     start: (id: string, persona: string, model: string, voice: string, snapshot?: CallSnapshot) =>
       client.batch(
         [
+          'UPDATE call_sequence SET high_water=max(high_water,(SELECT coalesce(max(rowid),0) FROM sessions))+1',
           {
-            sql: 'INSERT INTO sessions(id,persona,model,voice,started) VALUES(?,?,?,?,?)',
+            sql: 'INSERT INTO sessions(rowid,id,persona,model,voice,started) SELECT high_water,?,?,?,?,? FROM call_sequence',
             args: [id, persona, model, voice, Date.now()],
           },
           {

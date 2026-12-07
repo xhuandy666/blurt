@@ -1,4 +1,5 @@
 import type { Client, InStatement } from '@libsql/client';
+import { effectiveCalls } from './deletion.ts';
 import { partnerStore, applyProposal } from './partners.ts';
 import { randomUUID } from 'node:crypto';
 import type {
@@ -80,15 +81,8 @@ export function learningStore(client: Client) {
       ),
     hasEffectiveCall: async () =>
       Boolean(
-        (
-          await run(`SELECT 1 FROM sessions s
-      LEFT JOIN call_outcomes o ON o.session=s.id LEFT JOIN snapshots x ON x.session=s.id
-      WHERE o.effective=1 OR (o.session IS NULL AND json_extract(x.value,'$.promptVersion') IS NULL
-        AND s.ended-s.started >= 3000
-        AND EXISTS(SELECT 1 FROM messages m WHERE m.session=s.id AND m.role='assistant' AND m.status='final' AND length(trim(m.content))>0)
-        AND EXISTS(SELECT 1 FROM messages m WHERE m.session=s.id AND m.role='user' AND m.status='final' AND length(trim(m.content))>0))
-      LIMIT 1`)
-        ).rows.length,
+        (await run('SELECT 1 FROM call_sequence WHERE experienced=1 OR EXISTS(' + effectiveCalls + ')')).rows
+          .length,
       ),
     showHints: (session: string, request: string, turn: string, options: Suggestion[]) =>
       run(
@@ -285,11 +279,14 @@ export function learningStore(client: Client) {
       run(
         'INSERT OR IGNORE INTO ' +
           (target === 'zh' ? 'peek_translations' : 'translations') +
-          ' VALUES(?,?,?,?)',
+          " SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM messages WHERE session=? AND id=? AND status='final' AND content=?)",
         id,
         msg,
         source,
         text,
+        id,
+        msg,
+        source,
       ),
     card: async (id: string, msg: string) =>
       (await run('SELECT expression,audio FROM cards WHERE session=? AND message=?', id, msg)).rows[0],

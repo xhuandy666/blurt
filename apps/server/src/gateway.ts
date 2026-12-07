@@ -27,6 +27,7 @@ import { defaultPersonas, callInstructions, openingInstructions, promptVersion }
 import { settingsStore, defaultServices, serviceAvailable } from './settings.ts';
 import { learningService } from './learning.ts';
 import { apiRoutes } from './routes.ts';
+import { diagnosticSocket } from './diagnostics.ts';
 import { openStore } from '@voicemate/db';
 
 type Options = {
@@ -66,8 +67,17 @@ export async function startGateway(options: Options) {
   const learn = learningService(db, settings);
   const calls = new Map<
     string,
-    { end(): Promise<void>; flushPeek(message: string): Promise<void> | undefined }
+    { owner: WebSocket; end(): Promise<void>; flushPeek(message: string): Promise<void> | undefined }
   >();
+  let active: WebSocket | undefined,
+    auxBusy = false;
+  function reserveAudio() {
+    if (active || auxBusy) return;
+    auxBusy = true;
+    return () => {
+      auxBusy = false;
+    };
+  }
   const { api, valid } = apiRoutes(
     db,
     settings,
@@ -78,66 +88,72 @@ export async function startGateway(options: Options) {
     },
     (id, message) => calls.get(id)?.flushPeek(message),
     async (p, voice, signal) => {
-      const services = await settings.get();
-      const words = "Hey there. It's good to hear from you.";
-      if (p.mode === 'cascade')
-        return wav(
-          await synthesize(
-            services.tts,
-            { provider: p.tts, voice, model: services.tts.model, baseUrl: services.tts.baseUrl },
-            words,
-            signal,
-          ),
-        );
-      const native = services.native;
-      if (!native.apiKey) throw Error('missing key');
-      return new Promise<Buffer>((resolve, reject) => {
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        const fail = (message: string) => {
-          stop();
-          reject(Error(message));
-        };
-        const abort = () => fail('试听已结束');
-        const stop = () => {
-          signal.removeEventListener('abort', abort);
-          provider.disconnect();
-        };
-        const provider = new OpenAIRealtime(
-          {
-            ...options.config(),
-            apiKey: native.apiKey,
-            model: native.model,
-            voice,
-            instructions: 'Read the supplied English greeting once, verbatim.',
-            opening: words,
-          },
-          {
-            ready() {},
-            fail,
-            event(e) {
-              if (e.type === 'audio.chunk') {
-                const chunk = Buffer.from(e.chunk, 'base64');
-                bytes += chunk.length;
-                if (bytes > 48000 * 8) {
-                  fail('试听过长');
-                  return;
-                }
-                chunks.push(chunk);
-              }
-              if (e.type === 'audio.done') {
-                stop();
-                if (bytes) resolve(wav(Buffer.concat(chunks)));
-                else reject(Error('empty preview'));
-              }
+      const release = reserveAudio();
+      if (!release) throw Error('busy');
+      try {
+        const services = await settings.get();
+        const words = "Hey there. It's good to hear from you.";
+        if (p.mode === 'cascade')
+          return wav(
+            await synthesize(
+              services.tts,
+              { provider: p.tts, voice, model: services.tts.model, baseUrl: services.tts.baseUrl },
+              words,
+              signal,
+            ),
+          );
+        const native = services.native;
+        if (!native.apiKey) throw Error('missing key');
+        return await new Promise<Buffer>((resolve, reject) => {
+          const chunks: Buffer[] = [];
+          let bytes = 0;
+          const fail = (message: string) => {
+            stop();
+            reject(Error(message));
+          };
+          const abort = () => fail('试听已结束');
+          const stop = () => {
+            signal.removeEventListener('abort', abort);
+            provider.disconnect();
+          };
+          const provider = new OpenAIRealtime(
+            {
+              ...options.config(),
+              apiKey: native.apiKey,
+              model: native.model,
+              voice,
+              instructions: 'Read the supplied English greeting once, verbatim.',
+              opening: words,
             },
-          },
-          options.upstream ?? native.baseUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/realtime',
-        );
-        signal.throwIfAborted();
-        signal.addEventListener('abort', abort, { once: true });
-        provider.connect();
-      });
+            {
+              ready() {},
+              fail,
+              event(e) {
+                if (e.type === 'audio.chunk') {
+                  const chunk = Buffer.from(e.chunk, 'base64');
+                  bytes += chunk.length;
+                  if (bytes > 48000 * 8) {
+                    fail('试听过长');
+                    return;
+                  }
+                  chunks.push(chunk);
+                }
+                if (e.type === 'audio.done') {
+                  stop();
+                  if (bytes) resolve(wav(Buffer.concat(chunks)));
+                  else reject(Error('empty preview'));
+                }
+              },
+            },
+            options.upstream ?? native.baseUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/realtime',
+          );
+          signal.throwIfAborted();
+          signal.addEventListener('abort', abort, { once: true });
+          provider.connect();
+        });
+      } finally {
+        release();
+      }
     },
     !!options.expressionTrial,
   );
@@ -169,7 +185,7 @@ export async function startGateway(options: Options) {
       const origin = req.headers.origin;
       if (
         !host ||
-        req.url !== '/api/call' ||
+        (req.url !== '/api/call' && req.url !== '/api/diagnostics') ||
         (origin && new URL(origin).host !== host) ||
         (!options.accessToken && !loopback(new URL('http://' + host).hostname))
       ) {
@@ -183,8 +199,30 @@ export async function startGateway(options: Options) {
   });
   learn.wake();
   server.once('close', () => void learn.close());
-  let active: WebSocket | undefined;
   wss.on('connection', (ws: WebSocket, req) => {
+    if (req.url === '/api/diagnostics') {
+      diagnosticSocket(
+        ws,
+        (token) => valid(token, new URL('http://' + req.headers.host).hostname),
+        reserveAudio,
+        async (hooks) => {
+          const native = (await settings.get()).native;
+          if (!native.apiKey) throw Error('missing key');
+          return new OpenAIRealtime(
+            {
+              ...options.config(),
+              model: native.model,
+              apiKey: native.apiKey,
+              instructions: 'Read a short audio line check once.',
+              opening: 'Say only: Hey, can you hear me?',
+            },
+            hooks,
+            options.upstream ?? native.baseUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/realtime',
+          );
+        },
+      );
+      return;
+    }
     const id = randomUUID();
     const startedAt = performance.now();
     let alive = true;
@@ -226,6 +264,7 @@ export async function startGateway(options: Options) {
     let writes = Promise.resolve();
     const ordinals = new Map<string, number>();
     const pendingUsers = new Set<string>();
+    const checkpoints = new Map<string, ReturnType<typeof setTimeout>>();
     let dbError = false;
     const timer = setTimeout(() => fail('连接超时，请检查服务端和网络后重新拨号。'), 18000);
     let drain: ReturnType<typeof setTimeout> | undefined;
@@ -257,6 +296,8 @@ export async function startGateway(options: Options) {
       ending = true;
       clearTimeout(timer);
       clearTimeout(drain);
+      checkpoints.forEach(clearTimeout);
+      checkpoints.clear();
       clearTimeout(presenceTimer);
       hintRequest?.abort();
       provider?.disconnect();
@@ -311,6 +352,8 @@ export async function startGateway(options: Options) {
       if (e.type === 'audio.chunk') sentAudio.add(e.messageId);
       if (e.type === 'transcript') {
         if (ending && (!pendingUsers.has(e.messageId) || e.role !== 'user')) return;
+        const previous = lines.get(e.messageId);
+        if (previous?.final && !e.interrupted && (!e.final || !e.text.trim())) return;
         const first = !ordinals.has(e.messageId);
         const toLink: HintOffer[] = [];
         if (first) {
@@ -325,32 +368,57 @@ export async function startGateway(options: Options) {
           turn = e.messageId;
           hintRequest?.abort();
         }
-        const content =
-          e.text || (e.interrupted && e.role === 'user' ? (lines.get(e.messageId)?.content ?? '') : '');
-        lines.set(e.messageId, { role: e.role, content, final: e.final && !e.interrupted });
+        const interrupted = e.interrupted || (e.final && !e.text.trim());
+        const content = interrupted && e.role === 'user' ? e.text.trim() || previous?.content || '' : e.text;
+        const confirmed = e.final && !interrupted;
+        lines.set(e.messageId, { role: e.role, content, final: confirmed });
         if (e.role === 'user') {
           if (e.final) pendingUsers.delete(e.messageId);
           else pendingUsers.add(e.messageId);
         }
-        if (first || e.final) {
-          const ordinal = ordinals.get(e.messageId)!;
-          enqueue(() =>
-            db.save({
+        const ordinal = ordinals.get(e.messageId)!;
+        const publish = { ...e, ...(interrupted ? { interrupted: true } : {}), text: content, ordinal };
+        if (first || e.final || (!previous?.content && content)) {
+          clearTimeout(checkpoints.get(e.messageId));
+          checkpoints.delete(e.messageId);
+          if (first && e.final) send({ ...publish, final: false });
+          enqueue(async () => {
+            await db.save({
               session: id,
               id: e.messageId,
               ordinal,
               role: e.role,
               content,
-              status: e.interrupted ? 'incomplete' : e.final ? 'final' : 'incomplete',
-            }),
-          );
+              status: confirmed ? 'final' : 'incomplete',
+            });
+            if (e.final) send(publish);
+          });
           for (const offer of toLink) {
             enqueue(() => db.linkOffer(id, offer.request, e.messageId));
             if (offer.shown) enqueue(() => db.attachHints(id, offer.request, e.messageId));
           }
+        } else if (!checkpoints.has(e.messageId)) {
+          checkpoints.set(
+            e.messageId,
+            setTimeout(() => {
+              checkpoints.delete(e.messageId);
+              const line = lines.get(e.messageId);
+              if (line && !line.final && !closed)
+                enqueue(() =>
+                  db.save({
+                    session: id,
+                    id: e.messageId,
+                    ordinal,
+                    role: e.role,
+                    content: line.content,
+                    status: 'incomplete',
+                  }),
+                );
+            }, 250),
+          );
         }
-      }
-      if (!ending || e.type === 'transcript') send(e);
+        if (!e.final) send(publish);
+      } else if (!ending) send(e);
       if (ending && !pendingUsers.size) void finish();
     }
     ws.on('message', (raw, binary) => {
@@ -367,8 +435,10 @@ export async function startGateway(options: Options) {
           return;
         }
         if (e.type === 'session.start') {
-          if (started || active) {
-            fail('已有通话进行中，请先挂断。');
+          const prior = e.previousSessionId ? calls.get(e.previousSessionId) : undefined;
+          const previous = active && prior?.owner === active ? prior : undefined;
+          if (started || (active && !previous) || auxBusy) {
+            fail(auxBusy ? '正在试音，请结束后再拨号。' : '已有通话进行中，请先挂断。');
             return;
           }
           if (!valid(e.token ?? '', new URL('http://' + req.headers.host).hostname)) {
@@ -377,6 +447,8 @@ export async function startGateway(options: Options) {
           }
           active = ws;
           starting = (async () => {
+            if (previous) await previous.end();
+            if (ending) return;
             const [profile, services, experienced] = await Promise.all([
               db.profile(e.personaId),
               settings.get(),
@@ -478,6 +550,7 @@ export async function startGateway(options: Options) {
             );
             if (ending) return;
             calls.set(id, {
+              owner: ws,
               end() {
                 end('hangup');
                 return finished;
@@ -500,6 +573,7 @@ export async function startGateway(options: Options) {
                   providerMode: mode,
                   audioConfig,
                   hintReceipts: true,
+                  heartbeat: true,
                 });
                 console.info('Voice ready', {
                   session: id,
@@ -537,6 +611,10 @@ export async function startGateway(options: Options) {
         }
         if (!ready || !provider) {
           fail('通话尚未就绪。');
+          return;
+        }
+        if (e.type === 'session.ping') {
+          send({ type: 'session.pong' });
           return;
         }
         if (e.type === 'lifeline.shown') {

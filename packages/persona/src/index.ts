@@ -169,7 +169,7 @@ export function callInstructions(
   ].join('\n');
 }
 
-export const promptVersion = 'blurt-phase3.1';
+export const promptVersion = 'blurt-phase4.1';
 export function openingInstructions(
   scene: 'topic' | 'first_milo' | 'stranger' | 'familiar',
   status: string,

@@ -1,0 +1,53 @@
+# Blurt 自托管升级与回退
+
+适用于仓库的单网关 Compose 部署。每个数据卷同时只运行一个网关。下面的备份示例针对已有实例；双架构演练和删除验收使用独立的合成数据。各终端的实际结果留到统一验收时填写。
+
+## 升级前留一个恢复点
+
+在原部署目录、用原 Compose 项目名操作。先结束正在进行的通话并等待复盘收尾。选一个仓库外、空间足够且仅部署者可读的目录，保留原来的 `.env`、访问口令和 HTTPS 配置。脚本单独保存运行镜像及数据卷，环境文件由部署者另行保管。
+
+```sh
+backup_dir="$HOME/blurt-backups/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$(dirname "$backup_dir")"
+docker compose stop app
+bash scripts/data-volume.sh backup "$(docker compose ps -a -q app)" "$backup_dir"
+```
+
+备份包括整个 `/app/data` 下的 SQLite、存在的 WAL 等旁文件、加密设置依赖的 `voicemate.db.key`，以及同架构镜像归档、镜像 ID 和文件校验和。只有出现 `SHA256SUMS` 才表示写完。备份持有者可以恢复原话和服务密钥，请按私人数据保管；在应用内删除记录不会改写已存档的备份。
+
+将 `.env` 中的 `VOICEMATE_IMAGE` 指向要升级的已发布镜像，沿用原数据卷。在核对目标版本后运行：
+
+```sh
+docker compose pull app
+docker compose up -d --no-build --wait app
+```
+
+若拉取失败，保留备份和已停止的容器。原容器仍在且新程序尚未打开旧卷时，可用 `docker compose start app` 恢复原服务。
+
+## 从备份恢复到新卷
+
+先确认备份来自自己的部署，宿主支持备份所标的架构。下面的恢复会核对文件校验和，把整卷解包到全新卷，并用配套镜像启动。选用相同的 Compose 项目和访问口令。如果当前版本已经接收过新通话，先停写并按上一节另存当前现场。恢复点之后产生的通话、收藏和删除操作需要单独核对，恢复旧备份可能使当时仍存在的记录重新出现。
+
+```sh
+docker compose stop app
+export BLURT_RESTORE_VOLUME="blurt-recovered-$(date +%Y%m%d-%H%M%S)"
+bash scripts/data-volume.sh restore "$backup_dir" "$BLURT_RESTORE_VOLUME"
+saved_image=$(cat "$backup_dir/image-id")
+export VOICEMATE_IMAGE="blurt/recovery:${saved_image#sha256:}"
+docker image tag "$saved_image" "$VOICEMATE_IMAGE"
+docker compose -f compose.yaml -f compose.restore.yaml up -d --no-build --pull never --wait app
+```
+
+如原部署带有 `compose.https.yaml`，继续使用同一代理配置。恢复成功后，把镜像标签、恢复卷名、项目名与正在使用的 Compose 文件组合记入部署配置，后续重建沿用同一组。原卷保留用于核对差异。核对伙伴资料、已翻篇的话题、表达本条数及状态；进入设置确认密钥可解密，使用合成账号时再进行拨号。
+
+## 统一验收与放行记录
+
+| 场景 | 操作和通过条件 |
+| --- | --- |
+| Linux amd64 与 arm64 | 在对应 runner 上构建本地镜像，执行 `bash scripts/test-compose.sh`。该脚本使用临时项目与合成数据，分别核对原卷重建、新卷恢复后的 Milo 资料、翻篇状态、收藏词及加密设置可读。记录提交、平台和镜像 ID。 |
+| 浏览器、Android、iPhone | 执行现有协议和浏览器回归。分别在真机已授权和首次授权时试音，记录点击到实际首音的时间、输出路由与是否听到。已有授权、正常网络下以 3 秒为目标。实际通话期间发起试音应提示占用。 |
+| 通话中断与删除 | 用合成台词检查切后台、系统来电、断网重拨、网关重启和同时挂断。对比原话顺序及未收齐标记，重拨有独立会话。删除前后分别看最近通话、伙伴记忆、表达原句和 Markdown 导出，验证已翻篇、手改及多来源记忆，重复删除与迟到任务应无残留。 |
+| Android 覆盖与 iOS 安装 | 检查 PWA 名称、原生显示名为 Blurt。Android 使用新 `Blurt-arm64.apk` 和原发布证书覆盖旧包，保留连接设置。iOS 使用原团队和可升级的标识重签 `Blurt-unsigned.ipa` 后真机拨号。两个原生工程默认包标识均为 `dev.voicemate.app`。 |
+| 放行 | 记录提交、包版本、机型、OS、网络、耳机或外放、模型及 Prompt 版本。仅记录合成台词或经同意的观察。遇到跨伙伴隐私串入、已翻篇话题复活或升级丢数据，停止放行并保存现场，按上节恢复。 |
+
+本阶段手动触发候选流水线只构建和验证。发布由版本标签触发。私钥、部署口令和真实卷留在部署环境。

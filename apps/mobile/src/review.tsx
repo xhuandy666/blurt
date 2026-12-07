@@ -3,7 +3,8 @@ import { Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { phraseSpan, validPhrase, type UsageHit, type ReviewData } from '@voicemate/shared';
 import { useVoice } from './state';
-import { api, type Connection } from './connection';
+import { Sheet } from './corner';
+import { ApiError, api, type Connection } from './connection';
 import Clip from './clip';
 import { Page, Title, Txt, s, Act, color, Field, ScrollToRow } from './ui';
 function ReuseBanner({ hit, onLocate }: { hit: UsageHit; onLocate: (reveal: (row: View) => void) => void }) {
@@ -101,7 +102,9 @@ function Row({
     >
       <Txt small>{msg.role === 'user' ? '我' : name}</Txt>
       {!!msg.content && <Txt>{msg.content}</Txt>}
-      {msg.status !== 'final' && <Txt small>{msg.role === 'user' ? '未收齐' : '已打断'}</Txt>}
+      {msg.status !== 'final' && (
+        <Txt small>{msg.role === 'assistant' && !msg.content ? '已打断或未收齐' : '未收齐'}</Txt>
+      )}
       {settled && !!msg.content && msg.status === 'final' && (
         <Act
           label={busy ? '翻译中…' : expanded ? '收起译文' : '查看译文'}
@@ -170,15 +173,20 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
     [data, setData] = useState<ReviewData & { persona: string; ended: number | null }>(),
     [error, setError] = useState(''),
     [undoing, setUndoing] = useState(false),
+    [confirmDelete, setConfirmDelete] = useState(false),
+    [deleting, setDeleting] = useState(false),
+    [unavailable, setUnavailable] = useState(false),
     [notice, setNotice] = useState(''),
     [epoch, setEpoch] = useState(0),
     base = '/sessions/' + encodeURIComponent(id);
+  const removed = useRef(false);
   const rows = useRef(new Map<string, View>()),
     [highlight, setHighlight] = useState('');
   useFocusEffect(
     useCallback(() => {
-      if (!a.loaded) return;
+      if (!a.loaded || removed.current) return;
       let alive = true,
+        waitMs = 1200,
         timer: ReturnType<typeof setTimeout>;
       async function load() {
         try {
@@ -186,13 +194,27 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
             a.connection,
             base + '/review',
           );
-          if (!alive) return;
+          if (!alive || removed.current) return;
+          setUnavailable(false);
+          waitMs = 1200;
           setData(r);
           setError('');
           if (!r.jobs.length || r.jobs.some((j) => j.state === 'pending' || j.state === 'running'))
             timer = setTimeout(load, 800);
         } catch (e) {
-          if (alive) setError((e as Error).message);
+          if (!alive || removed.current) return;
+          setError((e as Error).message);
+          if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+            setData(undefined);
+            setUnavailable(true);
+            if (e.status === 404) {
+              removed.current = true;
+              a.forgetSession(id);
+            }
+            return;
+          }
+          timer = setTimeout(load, waitMs);
+          waitMs = Math.min(10000, waitMs * 2);
         }
       }
       void load();
@@ -200,8 +222,27 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
         alive = false;
         clearTimeout(timer);
       };
-    }, [base, a.connection, epoch, a.loaded]),
+    }, [base, a.connection, epoch, a.loaded, a.forgetSession, id]),
   );
+  async function erase() {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await api(a.connection, base, { method: 'DELETE' });
+      removed.current = true;
+      setData(undefined);
+      setUnavailable(true);
+      setError('这通记录已删除。');
+      a.forgetSession(id);
+      void a.refresh();
+      if (!embedded) router.replace('/');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
+  }
   async function retry(kind: string) {
     try {
       await api(a.connection, base + '/jobs/' + kind + '/retry', { method: 'POST' });
@@ -230,20 +271,33 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
   }
   const p =
       a.personas.find((p) => p.id === (data?.snapshot?.persona.id ?? data?.persona)) ??
-      (a.lastSession === id ? a.partner : undefined),
+      (a.localReview?.id === id ? a.localReview.partner : undefined),
     name = data?.snapshot?.persona.name ?? p?.name ?? '伙伴';
   const local =
-    a.lastSession === id && !a.callError && !data?.ended
-      ? a.lines
-          .filter((l) => l.text || l.interrupted)
+    a.localReview?.id === id && !unavailable
+      ? a.localReview.lines
+          .filter((l) => l.text || l.interrupted || a.phase === 'ended')
           .map((l) => ({
             id: l.messageId,
+            ordinal: l.ordinal,
             role: l.role,
             content: l.text,
             status: l.final && !l.interrupted ? 'final' : 'incomplete',
           }))
       : [];
-  const messages = local.length ? local : (data?.messages ?? []);
+  const messages = [...(data?.messages ?? [])];
+  for (const line of local) {
+    const index = messages.findIndex((m) => m.id === line.id);
+    // Once the gateway settles the call, local-only words remain unconfirmed.
+    if (index < 0) messages.push(data?.ended ? { ...line, status: 'incomplete' } : line);
+    else if (
+      messages[index].status !== 'final' &&
+      (!data?.ended || line.role === 'user') &&
+      (line.status === 'final' || line.content.length > messages[index].content.length)
+    )
+      messages[index] = data?.ended ? { ...line, status: 'incomplete' } : line;
+  }
+  if (messages.every((m) => m.ordinal !== undefined)) messages.sort((a, b) => a.ordinal! - b.ordinal!);
   const summary = data?.jobs.find((j) => j.kind === 'summary');
   const review = data?.jobs.find((j) => j.kind === 'review');
   const hasUser = messages.some((m) => m.role === 'user' && m.status === 'final' && m.content.trim());
@@ -252,6 +306,15 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
       hits.findIndex((other) => other.expressionId === h.expressionId && other.mode === h.mode) === i,
   );
   const Container = embedded ? View : Page;
+  if (unavailable)
+    return (
+      <Container>
+        <Title>通话复盘</Title>
+        <Txt>{error}</Txt>
+        {!removed.current && <Act label="重新读取" onPress={() => setEpoch((n) => n + 1)} />}
+        {!embedded && <Act label="返回通讯录" onPress={() => router.replace('/')} />}
+      </Container>
+    );
   return (
     <Container style={embedded ? { gap: 15 } : undefined}>
       <View style={s.between}>
@@ -350,6 +413,23 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
         hasUser && !data?.cards.length && <Txt small>这通聊得很自然，没有需要特意调整的地方。</Txt>
       ) : (
         hasUser && <Txt small>正在整理表达卡…</Txt>
+      )}
+      {!!data?.ended && <Act kind="end" label="删除这通记录" onPress={() => setConfirmDelete(true)} />}
+      {confirmDelete && (
+        <Sheet
+          onClose={() => {
+            if (!deleting) setConfirmDelete(false);
+          }}
+        >
+          <Title>删除与 {name} 的这通电话？</Title>
+          <Txt>
+            双方原话、译文、复盘和朗读缓存会一起删除。只来自这通电话的自动记忆会移除。手动编辑的记忆和已收藏的短语会保留，删除的原句将无法找回。
+          </Txt>
+          <View style={s.row}>
+            <Act label="取消" disabled={deleting} onPress={() => setConfirmDelete(false)} />
+            <Act label="确认删除记录" kind="end" disabled={deleting} onPress={() => void erase()} />
+          </View>
+        </Sheet>
       )}
     </Container>
   );

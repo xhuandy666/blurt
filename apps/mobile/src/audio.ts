@@ -31,6 +31,9 @@ export class CallAudio {
     private failure: (s: string) => void,
     private playbackStart: (id: string, at: number) => void,
   ) {}
+  async prepareOutput() {
+    /* Native output is activated with the audio session in open(). */
+  }
   async open() {
     const existing = await getRecordingPermissionsAsync();
     const permission = existing.granted ? existing : await requestRecordingPermissionsAsync();
