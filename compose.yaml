@@ -1,0 +1,24 @@
+services:
+  app:
+    image: ${VOICEMATE_IMAGE:-voicemate/local:dev}
+    build: .
+    env_file: ${VOICEMATE_ENV_FILE:-.env}
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8787"
+      VOICEMATE_ACCESS_TOKEN: ${VOICEMATE_ACCESS_TOKEN:?Set a random VOICEMATE_ACCESS_TOKEN}
+      TLS_CERT_FILE: ""
+      TLS_KEY_FILE: ""
+    ports:
+      - "127.0.0.1:${VOICEMATE_PORT:-8787}:8787"
+    volumes:
+      - data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+volumes:
+  data:

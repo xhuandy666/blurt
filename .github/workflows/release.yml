@@ -1,0 +1,140 @@
+name: Release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Candidate version to build (no publication)
+        default: v0.1.0-rc.1
+        required: true
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  VOICEMATE_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  EXPO_NO_TELEMETRY: '1'
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install -g pnpm@11.25.0 && pnpm install --frozen-lockfile
+      - run: pnpm typecheck && pnpm test && pnpm build && pnpm test:browser
+  image:
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: docker build -t voicemate/local:dev .
+      - run: bash scripts/test-compose.sh
+      - if: github.event_name == 'push'
+        run: docker save voicemate/local:dev | gzip -1 > "${{ matrix.arch }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.tar.gz
+          retention-days: 1
+          compression-level: 0
+  android:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm install -g pnpm@11.25.0 && pnpm install --frozen-lockfile
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1"'
+      - working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install
+      - working-directory: apps/mobile/android
+        run: ./gradlew -I "$GITHUB_WORKSPACE/scripts/android-unsigned.gradle" :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+      - name: Sign and verify arm64 APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          umask 077
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/voicemate-release.p12"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+          printf '%s' "${ANDROID_KEYSTORE_BASE64:?Configure the release signing secrets}" | base64 -d > "$ANDROID_KEYSTORE"
+          bash scripts/sign-android.sh apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk VoiceMate-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceMate-Android
+          path: VoiceMate-arm64.apk
+          retention-days: 7
+  ios:
+    needs: verify
+    uses: ./.github/workflows/ios-device.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+  publish:
+    if: github.event_name == 'push'
+    needs: [image, android, ios]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish verified images and mobile downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$VOICEMATE_RELEASE_TAG"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          refs=()
+          for arch in amd64 arm64; do
+            docker load -i "artifacts/image-$arch/$arch.tar.gz"
+            test "$(docker inspect --format '{{.Architecture}}' voicemate/local:dev)" = "$arch"
+            ref="$image:$tag-$arch"
+            docker tag voicemate/local:dev "$ref"
+            docker push "$ref"
+            refs+=("$ref")
+          done
+          docker buildx imagetools create -t "$image:$tag" "${refs[@]}"
+          args=()
+          if [[ "$tag" == *-rc.* ]]; then args+=(--prerelease); fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "VoiceMate $tag" --generate-notes "${args[@]}"
+          fi
+          for asset in artifacts/VoiceMate-Android/*.apk artifacts/VoiceMate-unsigned-device/*.ipa; do
+            test -s "$asset"
+            existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            if ! grep -Fxq "$(basename "$asset")" <<< "$existing"; then
+              gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

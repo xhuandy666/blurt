@@ -1,6 +1,44 @@
 # VoiceMate
 
-VoiceMate 是一个纯语音英语陪练项目。浏览器、Android 和 iOS 客户端共用通话和复盘流程，支持 OpenAI Realtime 和可配置的级联语音。选好伙伴后拨号，对方主动问候。卡壳时可看两句参考回答，挂断后逐句查译文、听地道表达，也可以再次拨号接着聊。
+[English](README.en.md)
+
+VoiceMate 是一个纯语音英语陪练项目。浏览器、Android 和 iOS 客户端共用通话和复盘流程，三位预置伙伴默认都使用 OpenAI Realtime。选好伙伴后拨号，对方主动问候。卡壳时可看两句参考回答，挂断后逐句查译文、听地道表达，也可以再次拨号接着聊。
+
+<img src="docs/assets/voicemate-demo.gif" width="280" alt="从通讯录拨号，查看救生圈，挂断后展开逐句译文">
+
+演示使用模拟对话录制。
+
+## 用 Docker Compose 部署
+
+1. 在仓库根目录运行 `cp -n .env.example .env`。在 `.env` 中填写服务端的 `OPENAI_API_KEY`，再用 `openssl rand -hex 32` 生成独立的 `VOICEMATE_ACCESS_TOKEN`。实时模型和输入转写模型可按账户实际权限指定。
+2. 从源码运行 `docker compose up -d --build --wait`。若使用已发布的镜像，在 `.env` 设置 `VOICEMATE_IMAGE=ghcr.io/xhuandy666/blurt:<完整发布标签>`，然后运行 `docker compose pull app && docker compose up -d --no-build --wait`。私有镜像需要先登录 GHCR 并具备包读取权限。
+3. 在同一台电脑打开通讯录，在设置里输入访问口令，允许麦克风，拨给 Milo。需要换本机端口时设置 `VOICEMATE_PORT`。默认端口为 8787。[打开本机通话页](http://127.0.0.1:8787)
+
+单网关进程提供网页和语音服务。Compose 命名卷挂载到 `/app/data`，保存数据库、加密密钥、伙伴记忆及朗读缓存。升级时沿用同一个 Compose 项目名。`docker compose down` 保留数据卷。备份时先停止网关并复制整个卷。
+
+### 手机 HTTPS 和局域网
+
+公网域名解析到服务器后，开放 TCP 80 和 443，在 `.env` 填入 `VOICEMATE_DOMAIN=voice.example.com`（替换为你的域名）。运行下列命令后，Caddy 申请证书，并在同一域名下转发网页和通话 WebSocket。
+
+```sh
+docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait
+```
+
+仅在局域网使用时，让手机能将自选主机名解析到网关内网 IP，然后在 `.env` 中填入该主机名，并添加 `VOICEMATE_CADDYFILE=Caddyfile.lan`。启动后执行下面的命令导出根证书，在自己的 iPhone 上安装，并在「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。Android 发布包请使用系统信任的 HTTPS 证书，USB 联调见下文。打开 HTTPS 地址，或在原生 App 的设置中填入该地址和访问口令。
+
+```sh
+docker compose -f compose.yaml -f compose.https.yaml cp caddy:/data/caddy/pki/authorities/local/root.crt ./voicemate-root.crt
+```
+
+```mermaid
+flowchart LR
+    clients["浏览器 / iOS / Android"] <-->|HTTPS 与 WebSocket| proxy[Caddy]
+    proxy <--> gateway["语音网关与 PWA"]
+    gateway <-->|实时音频与转写| realtime[OpenAI Realtime]
+    gateway <--> data[(SQLite 持久卷)]
+    gateway --> review[救生圈、译文与复盘]
+    gateway --> tts[表达卡朗读]
+```
 
 ## 本机拨第一通电话
 
@@ -72,6 +110,14 @@ pnpm test:browser
 ## Android 与 iOS 原生客户端
 
 原生 App 首次打开时进入「设置」，填写自托管网关的 HTTPS 根地址和访问口令，再返回首页拨号。外部模型密钥可在「模型服务」配置，由网关保存。Web 直接使用当前站点。Android 和 iOS 将网关连接凭据保存在系统安全存储。
+
+### 候选构建和发布包
+
+在 Actions 中手动运行 **Release candidate** 可验证 amd64、arm64 两种镜像，并下载签名的 arm64 APK 和未签名的设备 IPA。推送形如 `v0.1.0-rc.1` 或 `v0.1.0` 的版本标签后，工作流把已测镜像发到 GHCR，并将两个安装包附到对应的 GitHub Release。RC 标签发布为预发布版。[构建记录](https://github.com/xhuandy666/blurt/actions/workflows/release.yml) · [版本下载](https://github.com/xhuandy666/blurt/releases)
+
+Android 首次安装使用 `adb install VoiceMate-arm64.apk`，后续同签名版本可用 `adb install -r VoiceMate-arm64.apk` 覆盖升级。已安装模板调试签名版的设备无法直接覆盖为发布签名版。标签会生成递增的版本号，同一版本的正式版可覆盖候选版。
+
+独立维护此项目时，将自有 PKCS#12 签名库以 Base64 保存为仓库 Actions Secret `ANDROID_KEYSTORE_BASE64`，将口令存为 `ANDROID_SIGNING_PASSWORD`。使用别名 `voicemate-release` 并令私钥口令与签名库口令一致。请在仓库外妥善备份这两项，后续升级需要相同的签名身份。
 
 ### Android 调试安装
 

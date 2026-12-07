@@ -1,5 +1,11 @@
 name: Build iOS device IPA
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -7,6 +13,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     env:
+      VOICEMATE_RELEASE_TAG: ${{ inputs.tag }}
       EXPO_NO_TELEMETRY: '1'
       COCOAPODS_DISABLE_STATS: 'true'
     steps:

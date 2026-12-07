@@ -1,0 +1,19 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      VOICEMATE_DOMAIN: ${VOICEMATE_DOMAIN:?Set the hostname used by your clients}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/${VOICEMATE_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+volumes:
+  caddy_data:
+  caddy_config:
