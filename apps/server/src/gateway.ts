@@ -38,6 +38,7 @@ type Options = {
   tls?: { cert: Buffer; key: Buffer };
   config(): RealtimeConfig;
   services?: () => Services;
+  expressionTrial?: boolean;
   upstream?: string; // Inject a loopback service in integration tests.
 };
 const loopback = (host: string) => ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host);
@@ -138,6 +139,7 @@ export async function startGateway(options: Options) {
         provider.connect();
       });
     },
+    !!options.expressionTrial,
   );
   app.get('/api/health', async (c) => {
     const services = await settings.get();
@@ -153,6 +155,7 @@ export async function startGateway(options: Options) {
   app.use('*', serveStatic({ root: options.webRoot }));
   const shell = serveStatic({ root: options.webRoot, rewriteRequestPath: () => '/index.html' });
   app.get('/settings', shell);
+  app.get('/expressions', shell);
   app.get('/contacts/:persona', shell);
   app.get('/call/:persona', shell);
   app.get('/review/:session', shell);
@@ -210,9 +213,8 @@ export async function startGateway(options: Options) {
     });
     const lines = new Map<string, { role: string; content: string; final: boolean }>();
     let turn = 'opening';
-    let offer:
-      | { request: string; turn: string; options: Suggestion[]; shown: boolean; user?: string }
-      | undefined;
+    type HintOffer = { request: string; turn: string; options: Suggestion[]; shown: boolean; user?: string };
+    const offers = new Map<string, HintOffer>();
     let readyAt = 0,
       endedAt = 0,
       heard = false;
@@ -310,12 +312,15 @@ export async function startGateway(options: Options) {
       if (e.type === 'transcript') {
         if (ending && (!pendingUsers.has(e.messageId) || e.role !== 'user')) return;
         const first = !ordinals.has(e.messageId);
-        let attach: string | undefined;
+        const toLink: HintOffer[] = [];
         if (first) {
-          if (offer && !offer.user && e.role === 'user') {
-            offer.user = e.messageId;
-            if (offer.shown) attach = offer.request;
-          } else offer = undefined;
+          for (const offer of offers.values()) {
+            if (offer.turn !== turn || offer.user) continue;
+            if (e.role === 'user') {
+              offer.user = e.messageId;
+              toLink.push(offer);
+            } else offers.delete(offer.request);
+          }
           ordinals.set(e.messageId, ordinals.size);
           turn = e.messageId;
           hintRequest?.abort();
@@ -339,7 +344,10 @@ export async function startGateway(options: Options) {
               status: e.interrupted ? 'incomplete' : e.final ? 'final' : 'incomplete',
             }),
           );
-          if (attach) enqueue(() => db.attachHints(id, attach!, e.messageId));
+          for (const offer of toLink) {
+            enqueue(() => db.linkOffer(id, offer.request, e.messageId));
+            if (offer.shown) enqueue(() => db.attachHints(id, offer.request, e.messageId));
+          }
         }
       }
       if (!ending || e.type === 'transcript') send(e);
@@ -437,6 +445,7 @@ export async function startGateway(options: Options) {
               opening,
               entryPoint: e.entryPoint ?? (p.status === 'directory' ? 'corner' : 'contacts'),
               hasTopic: !!e.topicHint,
+              expressionReceipts: e.supportsHintReceipts === true,
               memoryRevision: profile.generation ?? 0,
               ...(mode === 'native'
                 ? {
@@ -449,6 +458,9 @@ export async function startGateway(options: Options) {
                 : {}),
             };
             const model = services[mode === 'native' ? 'native' : 'chat'].model;
+            await db.start(id, p.id, model, speech.voice, snapshot);
+            started = true;
+            const seeds = options.expressionTrial ? await db.expressionSuggestions(id, true) : [];
             const instructions = callInstructions(
               p,
               stranger
@@ -462,9 +474,8 @@ export async function startGateway(options: Options) {
                   ],
               pace,
               stranger,
+              seeds,
             );
-            await db.start(id, p.id, model, speech.voice, snapshot);
-            started = true;
             if (ending) return;
             calls.set(id, {
               end() {
@@ -529,7 +540,7 @@ export async function startGateway(options: Options) {
           return;
         }
         if (e.type === 'lifeline.shown') {
-          const shown = offer;
+          const shown = offers.get(e.requestId);
           if (!shown || shown.shown || shown.request !== e.requestId || shown.turn !== e.turnId) return;
           shown.shown = true;
           enqueue(() => db.showHints(id, shown.request, shown.turn, shown.options));
@@ -563,6 +574,7 @@ export async function startGateway(options: Options) {
           const partial = partialId ? (lines.get(partialId)?.content ?? '') : '';
           void learn
             .hints(
+              id,
               persona.name + ' / ' + persona.relationship,
               history.slice(-6),
               partial,
@@ -570,13 +582,15 @@ export async function startGateway(options: Options) {
             )
             .then((suggestions) => {
               if (ending || request.signal.aborted || turn !== e.turnId) return;
-              offer = {
+              const offer = {
                 request: e.requestId,
                 turn,
                 options: suggestions,
                 shown: false,
                 user: pendingUsers.has(turn) ? turn : undefined,
               };
+              offers.set(offer.request, offer);
+              enqueue(() => db.offerHints(id, offer.request, suggestions, offer.user));
               send({ type: 'lifeline.suggestions', requestId: e.requestId, turnId: e.turnId, suggestions });
             })
             .catch(() => {

@@ -8,6 +8,7 @@ import type {
   ReviewData,
   MemoryProposal,
   Suggestion,
+  UsageHit,
 } from '@voicemate/shared';
 
 export const learningTables = `
@@ -152,6 +153,7 @@ export function learningStore(client: Client) {
       job: { session: string; kind: JobKind; token: string },
       result: {
         proposal?: MemoryProposal;
+        hits?: UsageHit[];
         points?: string[];
         understoodEchoZh?: string;
         cards?: ReviewData['cards'];
@@ -171,6 +173,16 @@ export function learningStore(client: Client) {
           sql: 'INSERT OR REPLACE INTO call_echoes SELECT ?,? WHERE ' + guard,
           args: [job.session, result.understoodEchoZh, ...owner],
         });
+      for (const hit of result.hits ?? []) {
+        writes.push({
+          sql:
+            `INSERT OR IGNORE INTO expression_hits(session,message,expression,mode)
+          SELECT x.session,m.id,x.expression,? FROM call_expressions x JOIN messages m ON m.session=x.session
+          WHERE x.session=? AND x.expression=? AND m.id=? AND m.role='user' AND m.status='final' AND ` +
+            guard,
+          args: [hit.mode, job.session, hit.expressionId, hit.messageId, ...owner],
+        });
+      }
       for (const c of result.cards ?? []) {
         writes.push({
           sql:
@@ -187,6 +199,8 @@ export function learningStore(client: Client) {
               JSON.stringify({
                 category: c.category,
                 focusPhrase: c.focusPhrase,
+                contextKey: c.contextKey,
+                transferable: c.transferable,
                 genericContextZh: c.genericContextZh,
                 genericContextEn: c.genericContextEn,
               }),
@@ -216,14 +230,18 @@ export function learningStore(client: Client) {
         )
       ).rowsAffected,
     reviewParts: async (id: string) => {
-      const [snap, jobs, summary, cards] = await client.batch(
+      const [snap, jobs, summary, cards, hits] = await client.batch(
         [
           'SELECT value FROM snapshots WHERE session=?',
           'SELECT kind,state,error FROM jobs WHERE session=?',
           'SELECT points,echo FROM summaries LEFT JOIN call_echoes USING(session) WHERE session=?',
-          `SELECT c.message AS messageId,c.expression AS nativeExpression,c.explanation,d.details,m.content AS originalText
+          `SELECT c.message AS messageId,c.expression AS nativeExpression,c.explanation,d.details,m.content AS originalText,l.expression AS savedId
            FROM cards c JOIN messages m ON m.session=c.session AND m.id=c.message
-           LEFT JOIN card_details d ON d.session=c.session AND d.message=c.message WHERE c.session=?`,
+           LEFT JOIN card_details d ON d.session=c.session AND d.message=c.message
+           LEFT JOIN expression_sources l ON l.session=c.session AND l.message=c.message WHERE c.session=?`,
+          `SELECT h.expression AS expressionId,x.phrase,h.message AS messageId,h.mode FROM expression_hits h
+          JOIN call_expressions x ON x.session=h.session AND x.expression=h.expression JOIN messages m ON m.session=h.session AND m.id=h.message
+          WHERE h.session=? ORDER BY m.ordinal,h.expression`,
         ].map((sql) => ({ sql, args: [id] })),
         'read',
       );
@@ -236,10 +254,17 @@ export function learningStore(client: Client) {
         })) as ReviewData['jobs'],
         points: summary!.rows[0] ? (JSON.parse(String(summary!.rows[0].points)) as string[]) : [],
         understoodEchoZh: summary!.rows[0]?.echo == null ? null : String(summary!.rows[0].echo),
+        hits: hits.rows.map((r) => ({
+          expressionId: String(r.expressionId),
+          phrase: String(r.phrase),
+          messageId: String(r.messageId),
+          mode: r.mode as UsageHit['mode'],
+        })),
         cards: cards!.rows.map((r) => ({
           ...JSON.parse(String(r.details ?? '{}')),
           messageId: String(r.messageId),
           originalText: String(r.originalText),
+          savedId: r.savedId == null ? null : String(r.savedId),
           nativeExpression: String(r.nativeExpression),
           explanation: String(r.explanation),
         })),

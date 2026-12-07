@@ -24,6 +24,7 @@ await startGateway({
   host,
   port,
   tls,
+  expressionTrial: settingsAtBoot.BLURT_EXPRESSION_TRIAL === '1',
   dbPath: resolve('data/voicemate.db'),
   webRoot: 'apps/mobile/dist',
   accessToken: settingsAtBoot.VOICEMATE_ACCESS_TOKEN || '',

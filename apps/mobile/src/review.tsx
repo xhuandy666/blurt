@@ -1,11 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useContext, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { router } from 'expo-router';
-import type { ReviewData } from '@voicemate/shared';
+import { router, useFocusEffect } from 'expo-router';
+import { phraseSpan, validPhrase, type UsageHit, type ReviewData } from '@voicemate/shared';
 import { useVoice } from './state';
 import { api, type Connection } from './connection';
 import Clip from './clip';
-import { Page, Title, Txt, s, Act, color } from './ui';
+import { Page, Title, Txt, s, Act, color, Field, ScrollToRow } from './ui';
+function ReuseBanner({ hit, onLocate }: { hit: UsageHit; onLocate: (reveal: (row: View) => void) => void }) {
+  const reveal = useContext(ScrollToRow);
+  return (
+    <View style={[s.card, { backgroundColor: hit.mode === 'spontaneous' ? '#FBF2E4' : color.soft }]}>
+      <Txt>
+        {hit.mode === 'spontaneous' ? '你在这通电话里自然用出了' : '你借着救生圈用出了'} {hit.phrase}
+      </Txt>
+      <Act label="看我说的那句" onPress={() => onLocate(reveal)} />
+    </View>
+  );
+}
 function Row({
   msg,
   card,
@@ -13,6 +24,10 @@ function Row({
   name,
   connection,
   settled,
+  sessionId,
+  register,
+  highlighted,
+  onSaved,
 }: {
   msg: ReviewData['messages'][number];
   card?: ReviewData['cards'][number];
@@ -20,12 +35,40 @@ function Row({
   name: string;
   connection: Connection;
   settled: boolean;
+  sessionId: string;
+  register: (row: View | null) => void;
+  highlighted: boolean;
+  onSaved: (id: string) => void;
 }) {
   const [translation, setTranslation] = useState(''),
     [expanded, setExpanded] = useState(false),
     [cardOpen, setCardOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const [selection, setSelection] = useState(''),
+    [saving, setSaving] = useState(false),
+    [justSaved, setJustSaved] = useState(false);
+  async function save() {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await api<{ id: string }>(connection, '/expressions', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId,
+          messageId: msg.id,
+          selection: span ? undefined : selection.trim(),
+        }),
+      });
+      setJustSaved(true);
+      onSaved(result.id);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   async function translate() {
     if (expanded || translation) {
       setExpanded(!expanded);
@@ -48,9 +91,14 @@ function Row({
     }
   }
   const focus = card?.focusPhrase;
-  const offset = focus && card ? card.nativeExpression.toLowerCase().indexOf(focus.toLowerCase()) : -1;
+  const span = focus && card ? phraseSpan(card.nativeExpression, focus) : undefined;
   return (
-    <View style={s.card} testID="review-line">
+    <View
+      ref={register}
+      collapsable={false}
+      style={[s.card, highlighted && { borderColor: '#B87324' }]}
+      testID="review-line"
+    >
       <Txt small>{msg.role === 'user' ? '我' : name}</Txt>
       {!!msg.content && <Txt>{msg.content}</Txt>}
       {msg.status !== 'final' && <Txt small>{msg.role === 'user' ? '未收齐' : '已打断'}</Txt>}
@@ -72,20 +120,44 @@ function Row({
           {cardOpen && (
             <>
               <Text style={s.text}>
-                {offset < 0 || !focus ? (
+                {!span ? (
                   card.nativeExpression
                 ) : (
                   <>
-                    {card.nativeExpression.slice(0, offset)}
+                    {card.nativeExpression.slice(0, span.start)}
                     <Text style={{ fontWeight: '700', color: color.green }}>
-                      {card.nativeExpression.slice(offset, offset + focus.length)}
+                      {card.nativeExpression.slice(span.start, span.end)}
                     </Text>
-                    {card.nativeExpression.slice(offset + focus.length)}
+                    {card.nativeExpression.slice(span.end)}
                   </>
                 )}
               </Text>
               <Txt small>{card.explanation}</Txt>
-              <Clip connection={connection} path={base + '/cards/' + encodeURIComponent(msg.id) + '/audio'} />
+              <Clip
+                label={'听 ' + name + ' 读'}
+                connection={connection}
+                path={base + '/cards/' + encodeURIComponent(msg.id) + '/audio'}
+              />
+              {card.savedId ? (
+                <>
+                  <Act label="✓ 已收藏 · 打开表达本" onPress={() => router.push('/expressions')} />
+                  {justSaved && <Txt small>趁热小声顺嘴跟念一遍，下次更容易脱口而出。</Txt>}
+                </>
+              ) : (
+                <>
+                  {!span && <Field label="从整句中选一至四个词" value={selection} onChange={setSelection} />}
+                  <Act
+                    label="收入表达本"
+                    disabled={
+                      saving ||
+                      (!span &&
+                        (!validPhrase(selection.trim()) ||
+                          !phraseSpan(card.nativeExpression, selection.trim())))
+                    }
+                    onPress={() => void save()}
+                  />
+                </>
+              )}
             </>
           )}
         </>
@@ -101,31 +173,35 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
     [notice, setNotice] = useState(''),
     [epoch, setEpoch] = useState(0),
     base = '/sessions/' + encodeURIComponent(id);
-  useEffect(() => {
-    if (!a.loaded) return;
-    let alive = true,
-      timer: ReturnType<typeof setTimeout>;
-    async function load() {
-      try {
-        const r = await api<ReviewData & { persona: string; ended: number | null }>(
-          a.connection,
-          base + '/review',
-        );
-        if (!alive) return;
-        setData(r);
-        setError('');
-        if (!r.jobs.length || r.jobs.some((j) => j.state === 'pending' || j.state === 'running'))
-          timer = setTimeout(load, 800);
-      } catch (e) {
-        if (alive) setError((e as Error).message);
+  const rows = useRef(new Map<string, View>()),
+    [highlight, setHighlight] = useState('');
+  useFocusEffect(
+    useCallback(() => {
+      if (!a.loaded) return;
+      let alive = true,
+        timer: ReturnType<typeof setTimeout>;
+      async function load() {
+        try {
+          const r = await api<ReviewData & { persona: string; ended: number | null }>(
+            a.connection,
+            base + '/review',
+          );
+          if (!alive) return;
+          setData(r);
+          setError('');
+          if (!r.jobs.length || r.jobs.some((j) => j.state === 'pending' || j.state === 'running'))
+            timer = setTimeout(load, 800);
+        } catch (e) {
+          if (alive) setError((e as Error).message);
+        }
       }
-    }
-    void load();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [base, a.connection, epoch, a.loaded]);
+      void load();
+      return () => {
+        alive = false;
+        clearTimeout(timer);
+      };
+    }, [base, a.connection, epoch, a.loaded]),
+  );
   async function retry(kind: string) {
     try {
       await api(a.connection, base + '/jobs/' + kind + '/retry', { method: 'POST' });
@@ -171,6 +247,10 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
   const summary = data?.jobs.find((j) => j.kind === 'summary');
   const review = data?.jobs.find((j) => j.kind === 'review');
   const hasUser = messages.some((m) => m.role === 'user' && m.status === 'final' && m.content.trim());
+  const celebrations = data?.hits?.filter(
+    (h, i, hits) =>
+      hits.findIndex((other) => other.expressionId === h.expressionId && other.mode === h.mode) === i,
+  );
   const Container = embedded ? View : Page;
   return (
     <Container style={embedded ? { gap: 15 } : undefined}>
@@ -205,6 +285,19 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
           )}
         </View>
       )}
+      {celebrations?.map((h) => (
+        <ReuseBanner
+          key={h.messageId + '/' + h.expressionId}
+          hit={h}
+          onLocate={(reveal) => {
+            const row = rows.current.get(h.messageId);
+            if (row) {
+              setHighlight(h.messageId);
+              reveal(row);
+            }
+          }}
+        />
+      ))}
       {!!a.callError && a.lastSession === id && <Txt small>{a.callError}</Txt>}
       {!!error && (
         <>
@@ -226,6 +319,21 @@ export function Review({ id, embedded = false }: { id: string; embedded?: boolea
         <Row
           key={msg.id}
           msg={msg}
+          sessionId={id}
+          register={(node) => {
+            if (node) rows.current.set(msg.id, node);
+            else rows.current.delete(msg.id);
+          }}
+          highlighted={highlight === msg.id}
+          onSaved={(savedId) => {
+            setData((old) =>
+              old
+                ? { ...old, cards: old.cards.map((c) => (c.messageId === msg.id ? { ...c, savedId } : c)) }
+                : old,
+            );
+            setEpoch((n) => n + 1);
+            void a.refresh();
+          }}
           card={data?.cards.find((c) => c.messageId === msg.id)}
           settled={!!data?.ended}
           base={base}

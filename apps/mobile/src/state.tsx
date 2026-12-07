@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useCallback, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
-import type { Persona, DialOptions, ServerEvent, Suggestion } from '@voicemate/shared';
+import type { BookStats, Persona, DialOptions, ServerEvent, Suggestion } from '@voicemate/shared';
 import { Call, type Phase } from './call';
 import { api, initialConnection, readConnection, saveConnection, type Connection } from './connection';
 export type Line = Extract<ServerEvent, { type: 'transcript' }>;
@@ -25,7 +25,8 @@ function useAppModel() {
   const [connection, setConnection] = useState<Connection>(initialConnection);
   const [loaded, setLoaded] = useState(false),
     [personas, setPersonas] = useState<Partner[]>([]),
-    [health, setHealth] = useState<Health>();
+    [health, setHealth] = useState<Health>(),
+    [bookStats, setBookStats] = useState<BookStats>();
   const [history, setHistory] = useState<HistoryEntry[]>([]),
     [cursor, setCursor] = useState<number | null>(null),
     [error, setError] = useState('');
@@ -65,12 +66,14 @@ function useAppModel() {
     if (!connection.origin) return;
     try {
       const h = await api<Health>(connection, '/health');
-      const [ps, hs] = await Promise.all([
+      const [ps, hs, book] = await Promise.all([
         api<Partner[]>(connection, '/personas?lastCall=1&view=all'),
         api<{ sessions: HistoryEntry[]; nextCursor: number | null }>(connection, '/sessions'),
+        api<BookStats>(connection, '/expressions/stats').catch(() => undefined),
       ]);
       if (version !== seq.current) return;
       setHealth(h);
+      setBookStats(book);
       setPersonas(ps);
       setHistory(hs.sessions);
       setCursor(hs.nextCursor);
@@ -78,6 +81,7 @@ function useAppModel() {
     } catch (e) {
       if (version === seq.current) {
         setHealth(undefined);
+        setBookStats(undefined);
         setPersonas([]);
         setHistory([]);
         setError((e as Error).message);
@@ -233,6 +237,7 @@ function useAppModel() {
     connect,
     loaded,
     health,
+    bookStats,
     personas,
     refresh,
     history,

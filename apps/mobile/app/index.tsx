@@ -134,7 +134,20 @@ export default function Home() {
     >
       <View style={d.top}>
         <Brand />
-        <IconAction label="设置" icon="settings" onPress={() => router.push('/settings')} />
+        <View style={s.row}>
+          {a.bookStats?.unlocked && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'表达本，' + a.bookStats.count + ' 条'}
+              onPress={() => router.push('/expressions')}
+              style={[s.row, { minHeight: 44, paddingHorizontal: 10 }]}
+            >
+              <Icon name="book-open" size={19} />
+              <Txt small>{a.bookStats.count}</Txt>
+            </Pressable>
+          )}
+          <IconAction label="设置" icon="settings" onPress={() => router.push('/settings')} />
+        </View>
       </View>
       <View style={[d.heading, { marginTop: wide ? 30 : 12 }]}>
         <Text accessibilityRole="header" style={[d.title, { fontSize: wide ? 46 : 36 }]}>

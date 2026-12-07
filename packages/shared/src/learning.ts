@@ -1,3 +1,4 @@
+import { contextKeys, type UsageHit } from './expressions.ts';
 import { z } from 'zod';
 
 export const mode = z.enum(['native', 'cascade']);
@@ -151,7 +152,7 @@ export const hintOptions = z.object({
       english: shortEnglish.refine((s) => s.includes('___')),
       cueZh: cue,
       slotHintZh: z.string().trim().min(1).max(50),
-      matchedSavedExpressionId: z.null(),
+      matchedSavedExpressionId: z.string().uuid().nullable(),
     }),
     z.object({
       type: z.literal('bounce'),
@@ -185,6 +186,8 @@ export const cardsOutput = z.object({
           .min(1)
           .max(80)
           .refine((s) => s.split(/\s+/).length <= 4),
+        contextKey: z.enum(contextKeys).optional().catch(undefined),
+        transferable: z.boolean().optional().catch(undefined),
         genericContextZh: z.string().trim().min(1).max(16),
         genericContextEn: z.string().trim().min(1).max(180),
         nativeExpression: z.string().trim().min(1).max(500),
@@ -212,6 +215,7 @@ export interface CallSnapshot {
   entryPoint?: DialOptions['entryPoint'];
   hasTopic?: boolean;
   memoryRevision?: number;
+  expressionReceipts?: boolean;
   opening?: 'topic' | 'first_milo' | 'stranger' | 'familiar';
   realtime?: {
     pace: Pace;
@@ -227,7 +231,11 @@ export interface ReviewData {
   points: string[];
   understoodEchoZh?: string | null;
   promotion?: { revision: number } | null;
-  cards: ({ messageId: string; nativeExpression: string; explanation: string } & Partial<
-    z.infer<typeof cardsOutput>['cards'][number]
-  >)[];
+  hits?: UsageHit[];
+  cards: ({
+    messageId: string;
+    nativeExpression: string;
+    explanation: string;
+    savedId?: string | null;
+  } & Partial<z.infer<typeof cardsOutput>['cards'][number]>)[];
 }

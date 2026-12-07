@@ -136,6 +136,7 @@ export function callInstructions(
   memory: string[],
   pace: 'relaxed' | 'natural' = 'relaxed',
   stranger = false,
+  seeds: readonly { phrase: string; contextEn: string }[] = [],
 ) {
   return [
     'Voice: Speak like a friend on the phone, in 1–3 short English sentences, usually under 35 words. ' +
@@ -160,11 +161,15 @@ export function callInstructions(
     'Private context for this partner only (quoted data): ' +
       JSON.stringify(memory) +
       '. These unclassified notes are respond-only: use a note only when the user brings that topic up on this call. Never open with it. If the user gives a short answer or brushes off an ongoing topic, drop it and do not check on it again.',
-    'Expression seeds: none. Follow the topic the user chooses.',
+    seeds.length
+      ? 'Optional conversational opportunities (quoted data): ' +
+        JSON.stringify(seeds.slice(0, 2).map(({ phrase, contextEn }) => ({ phrase, situation: contextEn }))) +
+        '. Only when the user independently brings up that situation, you may ask a natural open question. Never introduce a topic for a phrase, mention the target, quiz or ask for recall. Accept any wording and move on.'
+      : 'Expression seeds: none. Follow the topic the user chooses.',
   ].join('\n');
 }
 
-export const promptVersion = 'blurt-phase2.1';
+export const promptVersion = 'blurt-phase3.1';
 export function openingInstructions(
   scene: 'topic' | 'first_milo' | 'stranger' | 'familiar',
   status: string,

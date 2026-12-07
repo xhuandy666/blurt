@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { expressionRoutes } from './expressions.ts';
 import { bodyLimit } from 'hono/body-limit';
 import { randomUUID } from 'node:crypto';
 import {
@@ -24,6 +25,7 @@ export function apiRoutes(
   endCall: (id: string) => Promise<void>,
   flushPeek: (id: string, message: string) => Promise<void> | undefined,
   sample: (p: Persona, voice: string, signal: AbortSignal) => Promise<Buffer>,
+  expressionTrial = false,
 ) {
   const api = new Hono();
   const tickets = new Map<string, number>();
@@ -53,6 +55,7 @@ export function apiRoutes(
       return c.json({ error: '需要访问口令' }, 401);
     await next();
   });
+  api.route('/expressions', expressionRoutes(db, expressionTrial));
   api.get('/settings', async (c) => c.json(await settings.masked()));
   api.patch('/settings', async (c) => {
     const p = settingsPatch.safeParse(await json(c));

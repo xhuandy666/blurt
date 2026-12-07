@@ -87,7 +87,16 @@ export class Call {
       if (this.ended) return;
       const ws = (this.ws = new WebSocket(this.origin.replace(/^http/, 'ws') + '/api/call'));
       this.deadline = setTimeout(() => this.fail('连接超时，请检查服务是否在线。'), 20000);
-      ws.onopen = () => this.send({ type: 'session.start', personaId, mode, token, audioConfig, ...options });
+      ws.onopen = () =>
+        this.send({
+          type: 'session.start',
+          personaId,
+          mode,
+          token,
+          audioConfig,
+          supportsHintReceipts: true,
+          ...options,
+        });
       ws.onmessage = ({ data }) => {
         try {
           this.receive(JSON.parse(data));
@@ -239,6 +248,7 @@ export class Call {
     this.send({ type: 'lifeline.shown', requestId: id, turnId: this.turn });
   }
   dismissHints() {
+    this.offered = undefined;
     if (this.request && this.hintReceipts)
       this.send({ type: 'lifeline.dismiss', requestId: this.request, turnId: this.turn });
     this.request = undefined;

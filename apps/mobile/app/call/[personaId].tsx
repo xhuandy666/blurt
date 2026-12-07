@@ -253,7 +253,10 @@ export default function CallPage() {
             <View key={a.hintId} style={{ gap: 14 }} onLayout={() => a.acknowledgeHints(a.hintId)}>
               {a.hints.map((h, i) => (
                 <View key={h.targetText} style={{ gap: 4 }}>
-                  <Txt small>{i === 0 ? '顺着往下说' : '把球抛回去'}</Txt>
+                  <Txt small>
+                    {i === 0 ? '顺着往下说' : '把球抛回去'}
+                    {h.matchedSavedExpressionId ? ' · 表达本里的词' : ''}
+                  </Txt>
                   <Text style={styles.english}>
                     {h.targetText.split(/(___)/).map((part, j) => (
                       <Text key={j} style={part === '___' ? styles.slot : undefined}>

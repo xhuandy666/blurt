@@ -86,7 +86,7 @@ try {
   await userRow.getByRole('button', { name: '查看译文' }).click();
   await userRow.getByText('我明天有一场面试。').waitFor();
   await userRow.getByText('补上刚才那个词').click();
-  await userRow.getByRole('button', { name: '听伙伴朗读' }).click();
+  await userRow.getByRole('button', { name: '听 Milo 读' }).click();
   await userRow.locator('audio[src^="blob:"]').waitFor();
   const reviewUrl = page.url();
   await page.reload();

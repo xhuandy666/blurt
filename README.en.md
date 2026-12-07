@@ -6,6 +6,8 @@ Call an English-speaking partner from your contacts. Each contact has an editabl
 
 New address books start with Milo. Visit The Corner to meet Andy, Tom, Leo, Iris and Maya or create a partner. A two-way call of at least three seconds adds the partner to Contacts. Undo the addition in the review or move the partner back later. From the profile, edit a memory or set its topic aside. Past call transcripts remain available.
 
+Save a phrase from its review card to open your expression book. The home shortcut unlocks after three distinct saves. Pause, restore, remove, listen or export to Markdown. Later reviews distinguish spontaneous use from a phrase seen in a lifeline and link to the actual utterance. Optional conversational guidance requires both `BLURT_EXPRESSION_TRIAL=1` on the server and participation from the book.
+
 <img src="docs/assets/voicemate-demo.gif" width="280" alt="Dial a contact, ask for a hint and open a translation in the call review.">
 
 The demo shows the app using a simulated conversation.

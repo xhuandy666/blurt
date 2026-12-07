@@ -46,19 +46,37 @@ export function Avatar({ id, name, size = 70 }: { id: string; name: string; size
     </View>
   );
 }
+export const ScrollToRow = React.createContext<(row: View) => void>(() => {});
 export function Page({
   children,
   wide = false,
   fill = false,
   footer,
 }: React.PropsWithChildren<{ wide?: boolean; fill?: boolean; footer?: React.ReactNode }>) {
+  const scroll = React.useRef<ScrollView>(null),
+    content = React.useRef<View>(null);
+  const reveal = React.useCallback((row: View) => {
+    if (Platform.OS === 'web') {
+      (row as unknown as HTMLElement).scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    if (content.current)
+      row.measureLayout(content.current, (_x, y) => scroll.current?.scrollTo({ y, animated: true }));
+  }, []);
   return (
     <SafeAreaView style={s.safe}>
       <ScrollView
+        ref={scroll}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[s.scroll, fill && { flexGrow: 1 }]}
       >
-        <View style={[s.page, wide && { maxWidth: 1080 }, fill && { flexGrow: 1 }]}>{children}</View>
+        <View
+          ref={content}
+          collapsable={false}
+          style={[s.page, wide && { maxWidth: 1080 }, fill && { flexGrow: 1 }]}
+        >
+          <ScrollToRow.Provider value={reveal}>{children}</ScrollToRow.Provider>
+        </View>
       </ScrollView>
       {footer}
     </SafeAreaView>

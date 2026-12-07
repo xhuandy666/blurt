@@ -1,3 +1,4 @@
+import { expressionTables, expressionStore } from './expressions.ts';
 import { partnerTables, settleCall } from './partners.ts';
 import { learningStore, learningTables, queueJobs } from './learning.ts';
 import type { CallSnapshot } from '@voicemate/shared';
@@ -45,6 +46,7 @@ export async function openStore(path: string) {
       PRIMARY KEY(session,id), UNIQUE(session,ordinal));
     ${learningTables}
     ${partnerTables}
+    ${expressionTables}
   `);
   for (const row of (await client.execute('SELECT id FROM sessions WHERE ended IS NULL')).rows) {
     const id = String(row.id);
@@ -53,12 +55,17 @@ export async function openStore(path: string) {
   const db = drizzle(client);
   const operations = {
     ...learningStore(client),
+    ...expressionStore(client),
     start: (id: string, persona: string, model: string, voice: string, snapshot?: CallSnapshot) =>
       client.batch(
         [
           {
             sql: 'INSERT INTO sessions(id,persona,model,voice,started) VALUES(?,?,?,?,?)',
             args: [id, persona, model, voice, Date.now()],
+          },
+          {
+            sql: "INSERT INTO call_expressions SELECT ?,id,phrase,CASE WHEN portable=1 THEN en ELSE 'ordinary use of the expression' END FROM expressions WHERE status='active'",
+            args: [id],
           },
           ...(snapshot
             ? [{ sql: 'INSERT INTO snapshots VALUES(?,?)', args: [id, JSON.stringify(snapshot)] }]

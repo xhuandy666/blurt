@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export * from './learning.ts';
+export * from './expressions.ts';
 import { mode, entryPoint, type Suggestion } from './learning.ts';
 
 export const sampleRate = 24000;
@@ -11,6 +12,7 @@ export const clientEvent = z.discriminatedUnion('type', [
     type: z.literal('session.start'),
     personaId: id,
     entryPoint: entryPoint.optional(),
+    supportsHintReceipts: z.boolean().optional(),
     topicHint: z.string().trim().max(40).optional(),
     mode: mode.optional(),
     token: z.string().max(512).optional(),

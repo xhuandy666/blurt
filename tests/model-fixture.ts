@@ -45,6 +45,7 @@ export async function modelFixture(apiKey: string) {
       }
       const pairs = JSON.parse(body.messages[1].content) as { messageId: string; original: string }[];
       answer = {
+        reusedSavedExpressions: [],
         cards: pairs
           .filter((p) => p.original.includes('面试'))
           .map((p) => ({
